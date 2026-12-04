@@ -138,11 +138,11 @@ Framework policy:
 - treat inconsistent `--force` handling as a tool bug, not as required test
   harness behavior
 
-Manual stress-test note:
+Stress-test coverage:
 
 - use [scripts/mptk-stress-test](../../scripts/mptk-stress-test)
   for overnight or repeated-attempt debugging of a single suspicious suite
-- do not treat the stress runner as part of the normal green CI path
+- run the default stress suite after integration passes on pushes to `main`
 - keep ordinary integration coverage deterministic; use stress tests to turn
   suspected flakes into concrete saved failure logs
 

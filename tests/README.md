@@ -130,7 +130,8 @@ For manual overnight stress checks of a single suite, use:
   --forever
 ```
 
-The default stress target is `spinchain-aklt-spt-uc1-rerun.yaml`.
+The default stress target is `spinchain-aklt-spt-uc1-rerun.yaml`. CMake CI repeats it
+100 times on pushes to `main` after integration passes.
 
 Common stress-test patterns:
 

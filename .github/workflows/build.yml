@@ -2,9 +2,8 @@ name: CMake CI
 
 on:
   push:
-    branches: [ "main", "cxx20-migration" ]
+    branches: ['**']
   pull_request:
-    branches: [ "main", "cxx20-migration" ]
 
 jobs:
   build:
@@ -35,3 +34,18 @@ jobs:
       run: ctest --output-on-failure
     - name: Build and run integration suites
       run: cmake --build build --target test-integration --parallel 2
+    - name: Stress-test AKLT convergence on main
+      id: stress
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      working-directory: build
+      env:
+        OPENBLAS_NUM_THREADS: '1'
+      run: |
+        ../scripts/mptk-stress-test --bin-dir . --config Release \
+          --iterations 100 --log-dir "$RUNNER_TEMP/aklt-stress"
+    - name: Upload failed stress-test logs
+      if: failure() && steps.stress.outcome == 'failure'
+      uses: actions/upload-artifact@v7
+      with:
+        name: aklt-stress-logs
+        path: ${{ runner.temp }}/aklt-stress/
