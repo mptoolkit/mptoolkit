@@ -46,12 +46,15 @@ class DMRG
       void EndSweep();    // statistics for end of sweep
 
       void StartIteration();  // prepare statistics for start of iteration
-      void EndIteration();    // statistics for end of iteration
+      virtual void EndIteration();    // statistics for end of iteration
 
       LocalEigensolver& Solver() { return Solver_; }
 
       // Invoke the local eigensolver
       std::complex<double> Solve();
+
+      // Reference states contracted into the active block [First, Last].
+      virtual std::vector<StateComponent> LocalConstraints(int, int) const { return {}; }
 
       // returns the energy, calculated from a matrix-vector product
       std::complex<double> Energy() const;

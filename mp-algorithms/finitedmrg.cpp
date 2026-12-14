@@ -19,21 +19,173 @@
 // $Id$
 
 #include "finitedmrg.h"
+#include "linearalgebra/eigen.h"
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace
+{
+// A left canonical chain with the scalar boundary amplitude omitted has
+// unit norm, also for non-scalar total spin. Use the same convention as DMRG.
+LinearWavefunction UnitState(FiniteWavefunctionLeft const& x)
+{
+   return LinearWavefunction(x.GetSymmetryList(), x.base_begin(), x.base_end());
+}
+}
 
 FiniteDMRG::FiniteDMRG(FiniteWavefunctionLeft const& Psi_, BasicTriangularMPO const& Ham_, int Verbose_)
    : DMRG(Verbose_)
 {
-   this->InitializeLeftOrtho(LinearWavefunction(Psi_.GetSymmetryList(), Psi_.base_begin(), Psi_.base_end()), Ham_, Initial_E(Ham_, Psi_.Basis1()), Initial_F(Ham_, Psi_.Basis2()));
+   this->InitializeLeftOrtho(UnitState(Psi_), Ham_, Initial_E(Ham_, Psi_.Basis1()), Initial_F(Ham_, Psi_.Basis2()));
 
    SweepC = *C;
 
-  this->debug_check_structure();
+   this->debug_check_structure();
 }
 
 void
-FiniteDMRG::AddOrthogonalState(FiniteWavefunctionLeft x)
+FiniteDMRG::Reference::UpdateLeft(int i, StateComponent const& A)
 {
-   PANIC("Not implemented");
+   Env[i+1] = new MatrixOperator(operator_prod(herm(A), *Env[i].lock(), State[i]));
+}
+
+void
+FiniteDMRG::Reference::UpdateRight(int i, StateComponent const& A)
+{
+   Env[i] = new MatrixOperator(operator_prod(State[i], *Env[i+1].lock(), herm(A)));
+}
+
+StateComponent
+FiniteDMRG::Reference::Project(int First, int Last) const
+{
+   StateComponent X = State[First];
+   if (Last != First)
+      X = local_tensor_prod(X, State[Last]);
+   return prod(prod(*Env[First].lock(), X), *Env[Last+1].lock());
+}
+
+void
+FiniteDMRG::AddOrthogonalState(FiniteWavefunctionLeft const& x)
+{
+   PRECONDITION(TotalNumSweeps == 0);
+   if (x.size() != size() || x.GetSymmetryList() != Psi.GetSymmetryList()
+       || ExtractLocalBasis(x) != ExtractLocalBasis(Psi))
+      throw std::runtime_error("Incompatible length, symmetry list or local basis for --orthogonal");
+   double Norm = norm_2(x);
+   if (!std::isfinite(Norm) || Norm == 0)
+      throw std::runtime_error("Invalid or zero norm for --orthogonal");
+   if (x.TransformsAs() != Psi.TransformsAs())
+   {
+      std::cout << "Skipping orthogonal state in a different symmetry sector.\n";
+      return;
+   }
+
+   Reference Ref{x, {}};
+   Ref.Env.resize(size()+1);
+   Ref.Env.front() = new MatrixOperator(MatrixOperator::make_identity(x.Basis1()));
+   Ref.Env.back() = new MatrixOperator(MatrixOperator::make_identity(x.Basis2()));
+   auto A = Psi.cbegin();
+   for (int i = 0; i < Site(); ++i, ++A)
+      Ref.UpdateLeft(i, *A);
+   A = Psi.cend();
+   for (int i = size()-1; i > Site(); --i)
+      Ref.UpdateRight(i, *--A);
+   References.push_back(std::move(Ref));
+}
+
+void
+FiniteDMRG::BuildReferenceBasis()
+{
+   // Orthogonalize globally once so repeated or nonorthogonal inputs do not
+   // change the minimum-overlap problem when the local complement is empty.
+   int const n = References.size();
+   LinearAlgebra::Matrix<std::complex<double>> G(n, n);
+   for (int i = 0; i < n; ++i)
+   {
+      G(i,i) = 1.0;
+      for (int j = 0; j < i; ++j)
+      {
+         G(i,j) = overlap(UnitState(References[i].State), UnitState(References[j].State));
+         G(j,i) = std::conj(G(i,j));
+      }
+   }
+   // DiagonalizeHermitian returns the adjoint eigenvectors as rows.
+   auto Values = DiagonalizeHermitian(G);
+   double Cutoff = 64 * n * std::numeric_limits<double>::epsilon() * Values[n-1];
+   int Start = 0;
+   while (Start < n && Values[Start] <= Cutoff)
+      ++Start;
+   if (Start == n || !std::isfinite(Values[n-1]))
+      throw std::runtime_error("Invalid Gram matrix for --orthogonal");
+   ReferenceBasis = LinearAlgebra::Matrix<std::complex<double>>(n-Start, n);
+   for (int i = Start; i < n; ++i)
+      for (int j = 0; j < n; ++j)
+         ReferenceBasis(i-Start,j) = std::conj(G(i,j)) / std::sqrt(Values[i]);
+}
+
+std::vector<StateComponent>
+FiniteDMRG::LocalConstraints(int First, int Last) const
+{
+   DEBUG_CHECK(First <= Site() && Site() <= Last && Last - First <= 1);
+   std::vector<StateComponent> F;
+   for (auto const& Ref : References)
+      F.push_back(Ref.Project(First, Last));
+   if (F.size() < 2)
+      return F;
+
+   std::vector<StateComponent> B;
+   for (unsigned i = 0; i < ReferenceBasis.size1(); ++i)
+   {
+      StateComponent X = ReferenceBasis(i,0) * F[0];
+      for (unsigned j = 1; j < F.size(); ++j)
+         X += ReferenceBasis(i,j) * F[j];
+      B.push_back(std::move(X));
+   }
+   return B;
+}
+
+double
+FiniteDMRG::SubspaceOverlap(LinearAlgebra::Vector<std::complex<double>> const& b) const
+{
+   double Weight = 0;
+   for (unsigned i = 0; i < ReferenceBasis.size1(); ++i)
+      Weight += std::norm(inner_prod(ReferenceBasis(i, LinearAlgebra::all), b));
+   return std::sqrt(Weight);
+}
+
+double
+FiniteDMRG::CurrentOverlap() const
+{
+   LinearAlgebra::Vector<std::complex<double>> b(References.size());
+   for (unsigned j = 0; j < References.size(); ++j)
+      b[j] = inner_prod(References[j].Project(Site(), Site()), *C);
+   return SubspaceOverlap(b) / norm_frob(*C);
+}
+
+void
+FiniteDMRG::CheckOverlaps(FiniteWavefunctionLeft const& Result, double Tolerance) const
+{
+   if (References.empty())
+      return;
+   if (TotalNumSweeps == 0)
+      throw std::runtime_error("--orthogonal requires at least one sweep");
+   // Recontract the final canonical state independently of the sweep caches.
+   auto Y = UnitState(Result);
+   LinearAlgebra::Vector<std::complex<double>> b(References.size());
+   double MaxOverlap = 0;
+   for (unsigned j = 0; j < References.size(); ++j)
+   {
+      b[j] = overlap(UnitState(References[j].State), Y);
+      DEBUG_CHECK(std::abs(inner_prod(References[j].Project(Site(), Site()), *C)
+                           / norm_frob(*C) - b[j]) < 1e-9);
+      std::cout << "Orthogonal state " << j+1 << " overlap=" << std::abs(b[j]) << '\n';
+      MaxOverlap = std::max(MaxOverlap, std::abs(b[j]));
+   }
+   double Residual = SubspaceOverlap(b);
+   std::cout << "Final reference subspace overlap=" << Residual << '\n';
+   if (!(Residual <= Tolerance && MaxOverlap <= Tolerance))
+      throw std::runtime_error("Orthogonality tolerance exceeded. Try more sweeps or a larger bond dimension.");
 }
 
 FiniteWavefunctionLeft
@@ -45,6 +197,8 @@ FiniteDMRG::Wavefunction() const
 void
 FiniteDMRG::StartSweep()
 {
+   if (TotalNumSweeps == 0 && !References.empty())
+      BuildReferenceBasis();
    this->DMRG::StartSweep();
 
    // Reset the wavefunction for the per-sweep fidelity
@@ -55,7 +209,31 @@ void
 FiniteDMRG::EndSweep()
 {
    LastSweepFidelity = norm_frob(inner_prod(*C, SweepC));
+   if (!References.empty())
+      std::cout << "Sweep reference subspace overlap=" << CurrentOverlap() << '\n';
    this->DMRG::EndSweep();
+}
+
+void
+FiniteDMRG::EndIteration()
+{
+   if (Verbose > 1 && !References.empty())
+      std::cerr << "Post-truncation reference subspace overlap=" << CurrentOverlap() << '\n';
+   this->DMRG::EndIteration();
+}
+
+void
+FiniteDMRG::UpdateLeftOverlaps(int i, StateComponent const& A)
+{
+   for (auto& Ref : References)
+      Ref.UpdateLeft(i, A);
+}
+
+void
+FiniteDMRG::UpdateRightOverlaps(int i, StateComponent const& A)
+{
+   for (auto& Ref : References)
+      Ref.UpdateRight(i, A);
 }
 
 void
@@ -63,6 +241,12 @@ FiniteDMRG::ModifyLeftBasis(MatrixOperator const& U)
 {
    this->DMRG::ModifyLeftBasis(U);
    SweepC = U * SweepC;
+   // Expansion introduces new directions whose overlaps are absent from U.
+   if (!References.empty())
+   {
+      auto L = C;
+      UpdateLeftOverlaps(Site()-1, *--L);
+   }
 }
 
 void
@@ -70,6 +254,11 @@ FiniteDMRG::ModifyRightBasis(MatrixOperator const& U)
 {
    this->DMRG::ModifyRightBasis(U);
    SweepC = SweepC * U;
+   if (!References.empty())
+   {
+      auto R = C;
+      UpdateRightOverlaps(Site()+1, *++R);
+   }
 }
 
 void
@@ -90,6 +279,7 @@ FiniteDMRG::ShiftLeft(MatrixOperator const& Lambda)
    --L;
    MatrixOperator P = scalar_prod(SweepC, herm(*C));
    SweepC = prod(*L, P);
+   UpdateRightOverlaps(Site(), *C);
    this->DMRG::ShiftLeft(Lambda);
 }
 
@@ -101,5 +291,6 @@ FiniteDMRG::ShiftRight(MatrixOperator const& Lambda)
    ++R;
    MatrixOperator P = scalar_prod(herm(*C), SweepC);
    SweepC = prod(P, *R);
+   UpdateLeftOverlaps(Site(), *C);
    this->DMRG::ShiftRight(Lambda);
 }

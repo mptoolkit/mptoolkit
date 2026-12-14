@@ -51,9 +51,9 @@
 
 double const LanczosBetaTol = 1E-14;
 
-template <typename VectorType, typename MultiplyFunctor>
+template <typename VectorType, typename MultiplyFunctor, typename Projector>
 double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iterations,
-               double& Tol, int MinIter = 2, int Verbose = 0)
+               double& Tol, int MinIter, int Verbose, Projector ProjectResidual)
 {
    std::vector<VectorType>     v;          // the Krylov vectors
    std::vector<VectorType>     Hv;         // the Krylov vectors
@@ -81,6 +81,8 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
    w -= x * v[0];
 
 
+   // Near breakdown even small constraint violations get amplified by 1/Beta.
+   ProjectResidual(w);
    Beta = norm_frob(w);
    if (Beta < LanczosBetaTol)
    {
@@ -114,6 +116,7 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
       w -= x * v[i];
       x = inner_prod(v[i], w); // iterative refinement
       SubH(i,i) += real(x);
+      ProjectResidual(w);
       Beta = norm_frob(w);
 
       if (Beta < LanczosBetaTol)
@@ -248,6 +251,13 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
 
    PANIC("Should never get here");
    return -1.0;
+}
+
+template <typename VectorType, typename MultiplyFunctor>
+double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iterations,
+               double& Tol, int MinIter = 2, int Verbose = 0)
+{
+   return Lanczos(Guess, MatVecMultiply, Iterations, Tol, MinIter, Verbose, [](VectorType&) {});
 }
 
 // backwards-compatible version

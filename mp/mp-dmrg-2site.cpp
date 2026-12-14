@@ -19,6 +19,7 @@
 // ENDHEADER
 
 #include "mp-algorithms/finitedmrg.h"
+#include "mp/dmrg-orthogonal.h"
 #include "wavefunction/mpwavefunction.h"
 #include "lattice/infinite-parser.h"
 #include "mp-algorithms/stateslist.h"
@@ -66,7 +67,7 @@ class FiniteDMRG2Site : public FiniteDMRG
          StateComponent SaveF = HamMatrices.right();
          HamMatrices.pop_right();
 
-         Solver_.Solve(X, HamMatrices.left(), HX, HamMatrices.right());
+         Solver_.Solve(X, HamMatrices.left(), HX, HamMatrices.right(), LocalConstraints(Site(), Site()+1));
 
          IterationEnergy = Solver_.LastEnergy();
          IterationNumMultiplies = Solver_.LastIter();
@@ -103,7 +104,7 @@ class FiniteDMRG2Site : public FiniteDMRG
          StateComponent SaveE = HamMatrices.left();
          HamMatrices.pop_left();
 
-         Solver_.Solve(X, HamMatrices.left(), HX, HamMatrices.right());
+         Solver_.Solve(X, HamMatrices.left(), HX, HamMatrices.right(), LocalConstraints(Site()-1, Site()));
 
          IterationEnergy = Solver_.LastEnergy();
          IterationNumMultiplies = Solver_.LastIter();
@@ -137,6 +138,7 @@ class FiniteDMRG2Site : public FiniteDMRG
          // as a bond-center matrix, then rebuild the next active center.
          MatrixOperator SweepLambda = scalar_prod(herm(*L), SweepLeft);
          SweepC = prod(*L, SweepLambda);
+         UpdateRightOverlaps(Site(), *C);
          this->DMRG::ShiftLeft(Lambda);
       }
 
@@ -151,6 +153,7 @@ class FiniteDMRG2Site : public FiniteDMRG
          // as a bond-center matrix, then rebuild the next active center.
          MatrixOperator SweepLambda = scalar_prod(SweepRight, herm(*R));
          SweepC = prod(SweepLambda, *R);
+         UpdateLeftOverlaps(Site(), *C);
          this->DMRG::ShiftRight(Lambda);
       }
 };
@@ -283,8 +286,6 @@ int main(int argc, char** argv)
          ("Solver,S", prog_opt::value(&Solver),
           FormatDefault("Eigensolver to use; choices are "
                         + LocalEigensolver::Solver::ListAvailable(), Solver).c_str())
-         ("orthogonal", prog_opt::value<std::vector<std::string> >(),
-          "force the wavefunction to be orthogonal to this state ***NOT YET IMPLEMENTED***")
          ("oversample", prog_opt::value(&Oversampling.Scale), FormatDefault("For random SVD, oversample by this factor", Oversampling.Scale).c_str())
          ("oversample-min", prog_opt::value(&Oversampling.Add), FormatDefault("For random SVD, minimum amount of oversampling", Oversampling.Add).c_str())
          ("shift-invert-energy", prog_opt::value(&ShiftInvertEnergy), "For the shift-invert and shift-invert-direct solver, the target energy")
@@ -294,6 +295,8 @@ int main(int argc, char** argv)
          ("flush", prog_opt::bool_switch(&Flush), "Flush terminal output after each line")
           ;
 
+      DMRGOrthogonalOptions Orthogonal;
+      Orthogonal.AddOptions(desc);
       prog_opt::options_description opt;
       opt.add(desc);
 
@@ -371,6 +374,7 @@ int main(int argc, char** argv)
       dmrg.Solver().SetShiftInvertEnergy(ShiftInvertEnergy);
       dmrg.Solver().SetSubspaceSize(SubspaceSize);
       dmrg.Solver().SetPreconditioning(UsePreconditioning);
+      Orthogonal.Load(dmrg, FName);
       dmrg.Solver().SetInitialFidelity(1, InitialFidelity);
 
       EigenSortByWeight = true; // Global variable in density.cpp, to change the eigenvalue sort function
@@ -407,6 +411,7 @@ int main(int argc, char** argv)
       // finished the iterations.
       std::cout << "Orthogonalizing wavefunction...\n";
       Wavefunction.Wavefunction() = dmrg.Wavefunction();
+      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), Orthogonal.Tolerance);
 
       // any other attributes?
       Wavefunction.Attributes()["LastEnergy"] = formatting::format_complex(dmrg.Solver().LastEnergy());
