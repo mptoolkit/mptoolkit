@@ -1,0 +1,176 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+recipes:
+  # These probes run the optimization and leave the resulting MPS in psi.
+  small_penalty_objective:
+    probe: mp-dmrg -w psi -H lat:H_J1 -m 20x6 --penalty gs --penalty-weight 0.25
+    extract:
+      line_pattern: "Final penalized energy=%(float)"
+
+  first_block_energy:
+    probe: mp-dmrg-2site -w psi -H lat:H_J1 -m 20x6 --penalty neel --penalty twist --penalty duplicate --penalty-weight 1.2
+    extract:
+      line_pattern:
+        pattern: "Sweep=1 Site=3 Energy=%(float:energy) %(rest)"
+        capture: energy
+
+fixtures:
+  lat:
+    run: spinchain-u1 -o lat
+    outputs:
+      lattice: lat
+
+  ground:
+    from: lat
+    steps:
+      - run: mp-random -l lat -u 4 -q 0 -s 1 -o gs --quiet
+        outputs:
+          ground: gs
+      - run: mp-dmrg -w gs -H lat:H_J1 -m 20x4
+      - run: mp-random -l lat -u 4 -q 0 -s 2 -o psi --quiet
+        outputs:
+          state: psi
+
+  twisted:
+    from: lat
+    steps:
+      - run: mp-construct -l lat -o neel --finite 0.5:-0.5:0.5:-0.5
+        outputs:
+          neel: neel
+      - run: mp-random -l lat -u 4 -q 0 -s 2 -o twist --quiet
+        outputs:
+          twist: twist
+      - run: mp-dmrg -w twist -H "lat:H_J1_twist{{0.47}}" -m 20x4
+      - run: cp neel psi
+        outputs:
+          state: psi
+
+tests:
+  below_gap_penalty_keeps_the_ground_state_and_reports_both_energies:
+    use: ground
+    steps:
+      - run: cp gs psi
+    expect:
+      - small_penalty_objective:
+          approx: -1.366025403784439
+          abs: 1e-11
+      - attr_float:
+          attribute: LastEnergy
+          approx: -1.616025403784439
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 1
+          abs: 1e-11
+
+  above_gap_penalty_selects_the_first_excitation:
+    use: ground
+    steps:
+      # A copy of gs is also an eigenstate of the shifted Hamiltonian.
+      # A single Krylov space starting there can miss the lower level.
+      - run: cp gs psi
+      - run: mp-dmrg -w psi -H lat:H_J1 -m 20x6 --penalty gs --penalty-weight 1
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -0.9571067811865475
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 0
+          abs: 1e-11
+
+  hard_constraint_and_soft_penalty_have_independent_spans:
+    use: ground
+    steps:
+      - run: mp-construct -l lat -o neel --finite 0.5:-0.5:0.5:-0.5
+        outputs:
+          neel: neel
+      # Diagonalize H + 0.5 |neel><neel| in the complement of gs.
+      - run: mp-dmrg-2site -w psi -H lat:H_J1 -m 20x6 --orthogonal gs --penalty neel --penalty-weight 0.5
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -0.937454147115073
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 0
+          abs: 1e-11
+      - overlap_mag:
+          psi1: neel
+          psi2: psi
+          approx: 0.591141884591441
+          abs: 1e-11
+
+  nonorthogonal_penalties_match_the_dense_six_state_problem:
+    use: twisted
+    steps:
+      - run: mp-dmrg-2site -w psi -H lat:H_J1 -m 20x6 --penalty neel --penalty twist --penalty-weight 1.2
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -1.257774912265258
+          abs: 1e-11
+      - overlap_mag:
+          psi1: twist
+          psi2: psi
+          approx: 0.51305850682156
+          abs: 1e-11
+      - expectation_real:
+          operator: "lat:Sz(0)*Sz(1)+Sz(1)*Sz(2)+Sz(2)*Sz(3)+0.5*(Sp(0)*Sm(1)+Sm(0)*Sp(1)+Sp(1)*Sm(2)+Sm(1)*Sp(2)+Sp(2)*Sm(3)+Sm(2)*Sp(3))"
+          approx: -1.257774912265258
+          abs: 1e-11
+
+  a_scaled_duplicate_preserves_the_global_and_first_local_solutions:
+    use: twisted
+    steps:
+      - run: cp twist duplicate
+        outputs:
+          duplicate: duplicate
+      - run: mp-scale duplicate 3+4i
+    expect:
+      # Restrict the full projector to the two states with the first
+      # spins up, down. It is diag(1, 0.241897955...), whereas a projector
+      # formed after restriction would be the identity.
+      - first_block_energy:
+          approx: -0.867887660684179
+          abs: 1e-11
+      - attr_float:
+          attribute: LastEnergy
+          approx: -1.257774912265258
+          abs: 1e-11
+      - norm:
+          state: duplicate
+          approx: 5
+          abs: 1e-11
+
+  three_s_penalty_uses_the_su2_centre_metric:
+    steps:
+      - run: spinchain-su2 -o lat
+        outputs:
+          lattice: lat
+      - run: mp-random -l lat -u 4 -q 1 -s 1 -o gs --quiet
+        outputs:
+          ground: gs
+      - run: mp-dmrg -w gs -H lat:H_J1 -m 16x4
+      - run: mp-random -l lat -u 4 -q 1 -s 2 -o psi --quiet
+        outputs:
+          state: psi
+      - run: mp-dmrg-3s -w psi -H lat:H_J1 -m 16x4 --penalty gs --penalty-weight 1
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -0.25
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 0
+          abs: 1e-11

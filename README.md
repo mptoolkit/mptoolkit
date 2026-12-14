@@ -6,8 +6,8 @@ The Matrix Product Toolkit is a project which started life around 2002, original
 
 Documentation for the toolkit is available from https://mptoolkit.qusim.net/
 
-See [Finding orthogonal states with finite DMRG](docs/finite-dmrg.md) for a
-worked example of excited-state targeting with `--orthogonal`.
+See [Targeting excited states with finite DMRG](docs/finite-dmrg.md) for
+worked examples using `--orthogonal` and `--penalty`.
 
 ## CMake build bootstrap
 
