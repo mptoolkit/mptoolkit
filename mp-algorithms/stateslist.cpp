@@ -19,6 +19,7 @@
 
 #include "stateslist.h"
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <sstream>
 #include <iterator>
@@ -163,10 +164,14 @@ void StatesList::AppendToken(char const* s)
             PANIC("StatesList format error: N..Mx must be followed by a number")(s);
          }
          s = p;
-         // We have the form InitialStates..FinalStatesxNumSweeps
+         // Compute N + ceil((M-N)*i/S) exactly, widening before subtraction.
+         // Division truncates towards zero, which already rounds negative offsets up.
+         std::int64_t const Delta = std::int64_t(FinalStates) - InitialStates;
          for (int i = 0; i < NumSweeps; ++i)
          {
-            I.NumStates = InitialStates + round_states((FinalStates-InitialStates) * (double(i+1)/NumSweeps));
+            std::int64_t const Numerator = Delta * (i+1);
+            std::int64_t const Offset = Numerator / NumSweeps + (Numerator % NumSweeps > 0);
+            I.NumStates = int(InitialStates + Offset);
             Info.push_back(I);
          }
       }

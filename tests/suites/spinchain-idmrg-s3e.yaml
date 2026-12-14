@@ -148,6 +148,18 @@ tests:
           schedule: "10..40x2,10..40^2,10..30^2,40..10^2"
           equals: "25 40 20 40 18 30 20 10"
 
+  idmrg_s3e_rounds_linear_ranges_up_in_both_directions:
+    use: lat
+    expect:
+      # The first two ranges have exact steps of +7 and -272.
+      # The last two require rounding fractional steps towards +infinity.
+      - idmrg_schedule:
+          schedule: "10..87x11,3000..8x11,10..15x3,15..10x3"
+          equals: >-
+            17 24 31 38 45 52 59 66 73 80 87
+            2728 2456 2184 1912 1640 1368 1096 824 552 280 8
+            12 14 15 14 12 10
+
   idmrg_s3e_preserves_integer_steps_and_endpoints:
     use: lat
     expect:
