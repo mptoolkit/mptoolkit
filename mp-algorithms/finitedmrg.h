@@ -28,15 +28,17 @@ class FiniteDMRG : public DMRG
    public:
       FiniteDMRG(FiniteWavefunctionLeft const& Psi_, BasicTriangularMPO const& Ham_, int Verbose_);
 
-      // Adds x to the 'orthogonal set', that we explicitly orthogonalize the
-      // wavefunction against
-      void AddOrthogonalState(FiniteWavefunctionLeft x);
+      // Add a fixed reference before the first sweep.
+      void AddOrthogonalState(FiniteWavefunctionLeft const& x);
+      std::vector<StateComponent> LocalConstraints(int First, int Last) const override;
+      void CheckOverlaps(FiniteWavefunctionLeft const& Result, double Tolerance) const;
 
       // get the current wavefunction
       FiniteWavefunctionLeft Wavefunction() const;
 
       virtual void StartSweep();
       virtual void EndSweep();
+      void EndIteration() override;
 
       virtual void ShiftLeft(MatrixOperator const& Lambda);
       virtual void ShiftRight(MatrixOperator const& Lambda);
@@ -49,9 +51,29 @@ class FiniteDMRG : public DMRG
       // The wavefunction from the start of the sweep, projected into the basis of C.
       StateComponent SweepC;
 
-      //      std::vector<CenterWavefunction> Ortho;              // set of wavefunctions that we want to be
-      //      left_right_stack<MatrixOperator> PsiOrthoProjector;  // orthogonal to
+   protected:
+      void UpdateLeftOverlaps(int Site, StateComponent const& A);
+      void UpdateRightOverlaps(int Site, StateComponent const& A);
 
+   private:
+      struct Reference
+      {
+         FiniteWavefunctionLeft State;
+         // Cut i contains <trial|ref> on the left of the centre (i <= Site()),
+         // and <trial|ref> with reversed bond indices on the right.
+         std::vector<pvalue_handle<MatrixOperator>> Env;
+
+         void UpdateLeft(int i, StateComponent const& A);
+         void UpdateRight(int i, StateComponent const& A);
+         StateComponent Project(int First, int Last) const;
+      };
+
+      std::vector<Reference> References;
+      // Rows are coefficients of an orthonormal basis of the global reference span.
+      LinearAlgebra::Matrix<std::complex<double>> ReferenceBasis;
+      void BuildReferenceBasis();
+      double SubspaceOverlap(LinearAlgebra::Vector<std::complex<double>> const& b) const;
+      double CurrentOverlap() const;
 };
 
 #endif

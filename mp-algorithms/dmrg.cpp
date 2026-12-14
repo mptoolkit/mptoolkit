@@ -136,7 +136,7 @@ DMRG::Energy() const
 std::complex<double>
 DMRG::Solve()
 {
-   Solver_.Solve(*C, HamMatrices.left(), *H, HamMatrices.right());
+   Solver_.Solve(*C, HamMatrices.left(), *H, HamMatrices.right(), LocalConstraints(Site(), Site()));
 
    // NOTE: *C is typically nearly, but not exactly normalized at this point.
    // There is no point normalizing here, since we need to do it anyway after the truncation.

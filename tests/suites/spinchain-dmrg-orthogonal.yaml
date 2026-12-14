@@ -1,0 +1,132 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+fixtures:
+  lat:
+    run: spinchain-u1 -o lat
+    outputs:
+      lattice: lat
+
+  ground:
+    from: lat
+    steps:
+      - run: mp-random -l lat -u 4 -q 0 -s 1 -o gs --quiet
+        outputs:
+          ground: gs
+      - run: mp-dmrg -w gs -H lat:H_J1 -m 20x4
+
+  excited:
+    from: ground
+    steps:
+      # The Neel state has no feasible direction at the initial one-site boundary.
+      - run: mp-construct -l lat -o psi --finite 0.5:-0.5:0.5:-0.5
+        outputs:
+          state: psi
+      - run: mp-dmrg -w psi -H lat:H_J1 -m 20x6 --orthogonal gs
+
+  su2:
+    run: spinchain-su2 -o lat
+    outputs:
+      lattice: lat
+
+tests:
+  one_site_recovers_from_full_local_rank:
+    use: excited
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -0.9571067811865475
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 0.0
+          abs: 1e-11
+      - expectation_real:
+          operator: "lat:Sz(0)*Sz(1)+Sz(1)*Sz(2)+Sz(2)*Sz(3)+0.5*(Sp(0)*Sm(1)+Sm(0)*Sp(1)+Sp(1)*Sm(2)+Sm(1)*Sp(2)+Sp(2)*Sm(3)+Sm(2)*Sp(3))"
+          approx: -0.9571067811865475
+          abs: 1e-11
+
+  two_site_excludes_two_levels_with_a_scaled_duplicate_and_zero_projected_guess:
+    use: excited
+    steps:
+      - run: cp gs duplicate
+        outputs:
+          duplicate: duplicate
+      - run: mp-scale duplicate 3+4i
+      - run: cp psi second
+        outputs:
+          second: second
+      - run: mp-dmrg-2site -w second -H lat:H_J1 -m 20x4 --orthogonal gs --orthogonal psi --orthogonal duplicate
+    expect:
+      - attr_float:
+          state: second
+          attribute: LastEnergy
+          approx: -0.25
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: second
+          approx: 0.0
+          abs: 1e-11
+      - overlap_mag:
+          psi1: psi
+          psi2: second
+          approx: 0.0
+          abs: 1e-11
+      - norm:
+          state: duplicate
+          approx: 5.0
+          abs: 1e-11
+
+  pre_expansion_with_complex_nonorthogonal_references_and_positive_spectrum:
+    use: ground
+    steps:
+      - run: mp-random -l lat -u 4 -q 0 -s 2 -o twist --quiet
+        outputs:
+          twist: twist
+      - run: mp-dmrg -w twist -H "lat:H_J1_twist{{0.47}}" -m 20x4
+      - run: mp-construct -l lat -o trial --finite 0.5:-0.5:0.5:-0.5
+        outputs:
+          state: trial
+      # Add four to the spectrum. An unrestricted solve of PHP could return zero.
+      - run: mp-dmrg -w trial -H "lat:H_J1+sum_unit(I(0))" --pre fullsvd -m 20x6 --orthogonal gs --orthogonal twist
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: 3.75
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: trial
+          approx: 0.0
+          abs: 1e-11
+      - overlap_mag:
+          psi1: twist
+          psi2: trial
+          approx: 0.0
+          abs: 1e-11
+
+  three_s_uses_the_su2_centre_metric:
+    use: su2
+    steps:
+      - run: mp-random -l lat -u 4 -q 1 -s 1 -o gs --quiet
+        outputs:
+          ground: gs
+      - run: mp-dmrg -w gs -H lat:H_J1 -m 16x4
+      - run: mp-random -l lat -u 4 -q 1 -s 2 -o psi --quiet
+        outputs:
+          state: psi
+      - run: mp-dmrg-3s -w psi -H lat:H_J1 -m 16x4 --orthogonal gs
+    expect:
+      - attr_float:
+          attribute: LastEnergy
+          approx: -0.25
+          abs: 1e-11
+      - overlap_mag:
+          psi1: gs
+          psi2: psi
+          approx: 0.0
+          abs: 1e-11

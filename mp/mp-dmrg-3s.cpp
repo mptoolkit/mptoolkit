@@ -19,6 +19,7 @@
 // ENDHEADER
 
 #include "mp-algorithms/finitedmrg.h"
+#include "mp/dmrg-orthogonal.h"
 #include "wavefunction/mpwavefunction.h"
 #include "lattice/infinite-parser.h"
 #include "mp-algorithms/stateslist.h"
@@ -217,8 +218,6 @@ int main(int argc, char** argv)
          ("Solver,S", prog_opt::value(&Solver),
           FormatDefault("Eigensolver to use; choices are "
                         + LocalEigensolver::Solver::ListAvailable(), Solver).c_str())
-         ("orthogonal", prog_opt::value<std::vector<std::string> >(),
-          "force the wavefunction to be orthogonal to this state ***NOT YET IMPLEMENTED***")
          ("shift-invert-energy", prog_opt::value(&ShiftInvertEnergy),
          "For the shift-invert and shift-invert-direct solver, the target energy")
          ("subspacesize", prog_opt::value(&SubspaceSize),
@@ -227,6 +226,8 @@ int main(int argc, char** argv)
          ("verbose,v", prog_opt_ext::accum_value(&Verbose), "increase verbosity (can be used more than once)")
          ;
 
+      DMRGOrthogonalOptions Orthogonal;
+      Orthogonal.AddOptions(desc);
       prog_opt::options_description opt;
       opt.add(desc);
 
@@ -303,6 +304,9 @@ int main(int argc, char** argv)
       dmrg.Solver().SetShiftInvertEnergy(ShiftInvertEnergy);
       dmrg.Solver().SetSubspaceSize(SubspaceSize);
       dmrg.Solver().SetPreconditioning(UsePreconditioning);
+      Orthogonal.Load(dmrg, FName);
+      if (!Orthogonal.Files.empty())
+         dmrg.Solver().SetInitialFidelity(1, 1e-7);
 
       StatesInfo SInfo;
       SInfo.MinStates = 1;
@@ -346,6 +350,7 @@ int main(int argc, char** argv)
       // finished the iterations.
       std::cout << "Orthogonalizing wavefunction...\n";
       Wavefunction.Wavefunction() = dmrg.Wavefunction();
+      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), Orthogonal.Tolerance);
 
       // any other attributes?
       Wavefunction.Attributes()["LastEnergy"] = formatting::format_complex(dmrg.Solver().LastEnergy());

@@ -24,6 +24,8 @@
 #include "mp-algorithms/davidson.h"
 
 #include "mps/packunpack.h"
+#include <cmath>
+#include <stdexcept>
 
 extern bool DoLogElement;
 
@@ -52,6 +54,90 @@ struct MPSMultiply
    OperatorComponent const& H;
    StateComponent const& F;
 };
+
+namespace
+{
+double ProjectedLanczos(StateComponent& C, MPSMultiply const& Multiply,
+                        std::vector<StateComponent> const& Constraints,
+                        int& Iterations, double& Tol, int MinIter, int Verbose)
+{
+   // PackStateComponent incorporates the irrep degree factors in inner_prod.
+   // Store B^T row-wise. The rows of V^H in its thin SVD are then the
+   // transposed left singular vectors of B, ready to unpack without conjugation.
+   PackStateComponent Pack(C);
+   int const d = Pack.size();
+   if (d == 0)
+      throw std::runtime_error("Empty local Hilbert space in projected Lanczos");
+   LinearAlgebra::Matrix<std::complex<double>> B(Constraints.size(), d), Vh;
+   for (unsigned i = 0; i < Constraints.size(); ++i)
+      Pack.pack(Constraints[i], B.data() + i*d);
+   LinearAlgebra::Vector<double> Sigma;
+   SingularValueDecompositionRight(B, Sigma, Vh);
+
+   // Absolute threshold in units of a normalized global reference. A local
+   // vector may vanish at the boundary, so never scale columns individually.
+   constexpr double RankTolerance = 1e-12;
+   int Rank = 0;
+   while (Rank < int(Sigma.size()) && Sigma[Rank] > RankTolerance)
+      ++Rank;
+   int const Allowed = d - Rank;
+   if (Verbose > 1)
+      std::cerr << "Orthogonality: dimension=" << d << " rank=" << Rank
+                << " allowed=" << Allowed << '\n';
+   if (Allowed == 0)
+   {
+      // No exact solution in this block. Minimize the norm of the global
+      // overlap vector and let the next site try to restore feasibility.
+      std::cerr << "No orthogonal local direction, minimum overlap=" << Sigma[d-1] << '\n';
+      C = Pack.unpack(Vh.data() + (d-1)*d);
+   }
+   else
+   {
+      std::vector<StateComponent> Q;
+      for (int i = 0; i < Rank; ++i)
+      {
+         Q.push_back(Pack.unpack(Vh.data() + i*d));
+         DEBUG_CHECK(std::abs(norm_frob(Q.back()) - 1.0) < 1e-10);
+         for (int j = 0; j < i; ++j)
+            DEBUG_CHECK(std::abs(inner_prod(Q[j], Q.back())) < 1e-10);
+      }
+      auto Project = [&Q](StateComponent& X)
+      {
+         for (auto const& q : Q)
+            X -= inner_prod(q, X) * q;
+      };
+      Project(C);
+      if (norm_frob(C) < RankTolerance)
+      {
+         C = MakeRandomStateComponent(C.LocalBasis(), C.Basis1(), C.Basis2());
+         Project(C);
+      }
+      Project(C);
+      double Norm = norm_frob(C);
+      if (!(Norm > 0))
+         throw std::runtime_error("Unable to initialize projected Lanczos");
+      C *= 1.0 / Norm;
+      if (Allowed > 1)
+      {
+         auto Apply = [&](StateComponent const& X)
+         {
+            StateComponent Y = Multiply(X);
+            Project(Y);
+            return Y;
+         };
+         Iterations = std::min(Iterations, Allowed);
+         double Energy = Lanczos(C, Apply, Iterations, Tol, MinIter, Verbose-1, Project);
+         Project(C);
+         C *= 1.0 / norm_frob(C);
+         return Energy;
+      }
+   }
+   // A single feasible ray (or a minimum-overlap fallback) fixes C.
+   Iterations = 1;
+   Tol = 0;
+   return real(inner_prod(C, Multiply(C)));
+}
+}
 
 struct MPSMultiplyShift
 {
@@ -219,7 +305,8 @@ std::complex<double>
 LocalEigensolver::Solve(StateComponent& C,
                         StateComponent const& LeftBlockHam,
                         OperatorComponent const& H,
-                        StateComponent const& RightBlockHam)
+                        StateComponent const& RightBlockHam,
+                        std::vector<StateComponent> const& Constraints)
 {
    DEBUG_CHECK_EQUAL(C.Basis1(), LeftBlockHam.Basis2());
    DEBUG_CHECK_EQUAL(C.Basis2(), RightBlockHam.Basis1());
@@ -228,6 +315,9 @@ LocalEigensolver::Solve(StateComponent& C,
    DEBUG_CHECK_EQUAL(C.LocalBasis(), H.LocalBasis2());
 
    DoLogThisTime = true;
+
+   if (!Constraints.empty() && (Solver_ != Solver::Lanczos || EvolveDelta != 0))
+      throw std::runtime_error("Orthogonality requires Lanczos without imaginary time evolution");
 
    StateComponent ROld = C;
 
@@ -268,7 +358,11 @@ LocalEigensolver::Solve(StateComponent& C,
       }
       if (Solver_ == Solver::Lanczos)
       {
-         LastEnergy_ = Lanczos(C, MPSMultiply(LeftBlockHam, H, RightBlockHam), LastIter_, LastTol_, MinIter, Verbose-1);
+         MPSMultiply Multiply(LeftBlockHam, H, RightBlockHam);
+         if (Constraints.empty())
+            LastEnergy_ = Lanczos(C, Multiply, LastIter_, LastTol_, MinIter, Verbose-1);
+         else
+            LastEnergy_ = ProjectedLanczos(C, Multiply, Constraints, LastIter_, LastTol_, MinIter, Verbose);
       }
       else if (Solver_ == Solver::Arnoldi || Solver_ == Solver::ArnoldiSmallest)
       {

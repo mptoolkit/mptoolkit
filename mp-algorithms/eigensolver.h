@@ -60,7 +60,8 @@ class LocalEigensolver
       std::complex<double> Solve(StateComponent& C,
 				 StateComponent const& LeftBlockHam,
 				 OperatorComponent const& H,
-				 StateComponent const& RightBlockHam);
+				 StateComponent const& RightBlockHam,
+                                 std::vector<StateComponent> const& Constraints = {});
 
       // Eigensolver parameters
       // Eigensolver tolerance is min(sqrt(AverageFidelity()) * FidelityScale, MaxTol)

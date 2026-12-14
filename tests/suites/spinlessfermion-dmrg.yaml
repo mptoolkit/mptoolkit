@@ -62,7 +62,60 @@ fixtures:
           approx: 0.5
           abs: 1e-12
 
+  half_filled_32:
+    from: lat
+    steps:
+      - run: mp-random -l lat -u 32 -q 16 -s 1 -o gs --quiet
+        outputs:
+          ground: gs
+      - run: cp gs first
+        outputs:
+          first: first
+      - run: cp gs second
+        outputs:
+          second: second
+      - run: mp-dmrg-2site -w gs -H lat:H_t -m 16x2,32x4,48x4
+      - run: mp-dmrg-2site -w first -H lat:H_t -m 16x2,32x4,48x4 --orthogonal gs
+      - run: mp-dmrg-2site -w second -H lat:H_t -m 16x2,32x4,48x4 --orthogonal gs --orthogonal first
+
 tests:
+  orthogonal_states_reproduce_the_open_chain_particle_hole_spectrum:
+    use: half_filled_32
+    # epsilon_j = -2 cos(pi j / 33), j = 1,...,32. Fill levels 1 through 16.
+    # The first excitation moves 16 -> 17. The next energy is doubly degenerate
+    # (15 -> 17 or 16 -> 18), so either linear combination is acceptable.
+    expect:
+      - attr_float:
+          state: gs
+          attribute: LastEnergy
+          approx: -20.01638790048514
+          abs: 1e-7
+      - attr_float:
+          state: first
+          attribute: LastEnergy
+          approx: -19.826060237190166
+          abs: 1e-6
+      - attr_float:
+          state: second
+          attribute: LastEnergy
+          approx: -19.63659439229108
+          abs: 5e-6
+      - overlap_mag:
+          psi1: gs
+          psi2: first
+          approx: 0.0
+          abs: 1e-10
+      - overlap_mag:
+          psi1: gs
+          psi2: second
+          approx: 0.0
+          abs: 1e-10
+      - overlap_mag:
+          psi1: first
+          psi2: second
+          approx: 0.0
+          abs: 1e-10
+
   finite_vacuum_has_zero_occupancy:
     use: vacuum2
     expect:
