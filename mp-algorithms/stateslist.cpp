@@ -18,6 +18,9 @@
 // ENDHEADER
 
 #include "stateslist.h"
+#include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <sstream>
 #include <iterator>
 #include <iostream>
@@ -101,30 +104,24 @@ int round_states(double d)
    return int(std::ceil(d));
 }
 
+static int round_geometric_states(double d)
+{
+   // A power or a decimal factor can place an exact integer just above
+   // its true value (e.g. 100 * 1.1). Remove roundoff before rounding up.
+   double const Nearest = std::round(d);
+   if (std::abs(d - Nearest) <= 8 * std::numeric_limits<double>::epsilon() * d)
+      d = Nearest;
+   if (!std::isfinite(d) || d > std::numeric_limits<int>::max())
+   {
+      PANIC("StatesList format error: scaled state count is too large")(d);
+   }
+   // A positive count rounds up to at least one, even if pow underflows.
+   return std::max(1, round_states(d));
+}
+
 void StatesList::AppendToken(char const* s)
 {
-   // Allowed notation:
-   // 10   -> 10
-   // 10x2 -> 10,10
-   // 10+5x2 -> 15,20
-   // 10..20x2 -> 15,20
-   // 10+5..30
-   // 10+5..30x10  // short-hand form for 10+5..30,30x9
-   // 10*2..100x10 // short-hand form for 10*2..100,100x9
-   //
-   // Multiplicative increase:
-   // 10^2 -> 10,10  (just for completeness)
-   // 10*1.5^2 -> 15,23 (the half-open interval makes the arithmetic work here too!)
-   // 10..30^2 -> 17,30 (multiplicatively increase from >10 to 30 in 2 sweeps; i.e. sweep n is 10*(30/10)^{n/2} )
-   // 10*1.5..30 -> 15,23,30 (multiply by 1.5 each sweep, stopping at 30)
-   // NOTE: since 2023-06-23, the initial number N is NOT included; the range is half-open
-
-   // If there is only one sweep, we can append some flags, w,t,s,v although these arae currently unused
-   // Even if there are multiple sweeps, we can add some flags,
-   // z
-   //
-   // With the 10+5..30x10 and 10*2..100x10, adding a 'z' flag at the end only applies the 'z' to the final n sweeps 10, in the examples, so the number of sweeps with 100 states is actually 11).
-
+   // See stateslist.h for the schedule syntax and flag scopes.
    StateParams I;
    if (!Info.empty())
       I = StateParams::ContinueFrom(Info.back());
@@ -148,7 +145,7 @@ void StatesList::AppendToken(char const* s)
 
    if (s[0] == '.' && s[1] == '.')
    {
-      // we have N..MxA notation
+      // N..MxS or N..M^S
       s += 2;
       // parse the final number
       FinalStates = std::strtol(s, &p, 10);
@@ -156,7 +153,7 @@ void StatesList::AppendToken(char const* s)
       {
          PANIC("StatesList format error: N.. must be followed by another number")(s);
       }
-      // and now we must get the "x"S part
+      // Parse the sweep count following x or ^.
       s = p;
       if (s[0] == 'x')
       {
@@ -167,10 +164,14 @@ void StatesList::AppendToken(char const* s)
             PANIC("StatesList format error: N..Mx must be followed by a number")(s);
          }
          s = p;
-         // We have the form InitialStates..FinalStatesxNumSweeps
+         // Compute N + ceil((M-N)*i/S) exactly, widening before subtraction.
+         // Division truncates towards zero, which already rounds negative offsets up.
+         std::int64_t const Delta = std::int64_t(FinalStates) - InitialStates;
          for (int i = 0; i < NumSweeps; ++i)
          {
-            I.NumStates = InitialStates + round_states((FinalStates-InitialStates) * (double(i+1)/NumSweeps));
+            std::int64_t const Numerator = Delta * (i+1);
+            std::int64_t const Offset = Numerator / NumSweeps + (Numerator % NumSweeps > 0);
+            I.NumStates = int(InitialStates + Offset);
             Info.push_back(I);
          }
       }
@@ -183,12 +184,21 @@ void StatesList::AppendToken(char const* s)
             PANIC("StatesList format error: N..M^ must be followed by a number")(s);
          }
          s = p;
-         // We have the form InitialStates..FinalStates^NumSweeps
-         for (int i = 0; i < NumSweeps; ++i)
+         if (InitialStates < 1 || FinalStates < 1 || NumSweeps < 1)
          {
-            I.NumStates = InitialStates + round_states(std::pow(double(FinalStates)/InitialStates, double(i+1)/NumSweeps));
+            PANIC("StatesList format error: N..M^S requires positive N, M and S");
+         }
+
+         // Evaluate the intermediate steps relative to N. Use M exactly
+         // for the last step, including a single-sweep schedule.
+         double const Ratio = double(FinalStates) / InitialStates;
+         for (int i = 1; i < NumSweeps; ++i)
+         {
+            I.NumStates = round_geometric_states(InitialStates * std::pow(Ratio, double(i) / NumSweeps));
             Info.push_back(I);
          }
+         I.NumStates = FinalStates;
+         Info.push_back(I);
       }
       else
       {
@@ -288,16 +298,16 @@ void StatesList::AppendToken(char const* s)
          PANIC("StatesList format error: N* must be followed by another number")(s);
       }
       s = p;
-      if (Factor < 0.0)
+      if (InitialStates < 1 || !std::isfinite(Factor) || Factor <= 0.0)
       {
-         PANIC("StatesList format error: negative scale factor is not allowed in N*F")(s);
+         PANIC("StatesList format error: N*F requires positive N and a finite positive factor")(s);
       }
       // if the factor is an integer, then the first . will get eaten by the floating point number
       if (s[-1] == '.')
          --s;
       if (s[0] == '.' && s[1] == '.')
       {
-         // We have notation N*I..M
+         // N*F..M
          s += 2;
          FinalStates = std::strtol(s, &p, 10);
          if (p == s)
@@ -305,39 +315,31 @@ void StatesList::AppendToken(char const* s)
             PANIC("StatesList format error: N*F.. must be followed by another number")(s);
          }
          s = p;
-         // we have the form InitialStates*Factor..FinalStates
-         I.NumStates = round_states(InitialStates*Factor);
-         int n = 1;
-         if (FinalStates > InitialStates)
+         if (FinalStates < 1)
          {
-            if (Factor <= 1.0)
-            {
-               PANIC("StatesList format error: N*F..M has M>N, but F is not > 1")(s);
-            }
-            while (I.NumStates < FinalStates)
-            {
-               Info.push_back(I);
-               ++n;
-               I.NumStates = round_states(InitialStates*std::pow(Factor, n));
-            }
+            PANIC("StatesList format error: N*F..M requires positive M");
          }
-         else if (FinalStates < InitialStates)
+         if (FinalStates > InitialStates && Factor <= 1.0)
          {
-            if (Factor >= 1.0)
-            {
-               PANIC("StatesList format error: N*F..M has M<N, but F is not < 1")(s);
-            }
-            while (I.NumStates > FinalStates)
-            {
-               Info.push_back(I);
-               I.NumStates = round_states(InitialStates*std::pow(Factor, n));
-               ++n;
-            }
+            PANIC("StatesList format error: N*F..M has M>N, but F is not > 1")(s);
          }
-         // The final case is FinalStates == InitialStates, in which case we just do 1 sweep with FinalStates
-         // (which we do anyway)
-         I.NumStates = FinalStates;
-         Info.push_back(I);
+         if (FinalStates < InitialStates && Factor >= 1.0)
+         {
+            PANIC("StatesList format error: N*F..M has M<N, but F is not < 1")(s);
+         }
+
+         // Compute each step from N and limit any overshoot before
+         // converting to an integer. Equal endpoints give one sweep.
+         double const Target = FinalStates;
+         for (int n = 1; ; ++n)
+         {
+            double const Scaled = InitialStates * std::pow(Factor, n);
+            double const Limited = Factor > 1 ? std::min(Scaled, Target) : std::max(Scaled, Target);
+            I.NumStates = round_geometric_states(Limited);
+            Info.push_back(I);
+            if (I.NumStates == FinalStates)
+               break;
+         }
          // Extension notation: we allow xS at the end, to keep iterating with the same number of states.
          if (s[0] == 'x')
          {
@@ -370,16 +372,19 @@ void StatesList::AppendToken(char const* s)
             PANIC("StatesList format error: N*F^S must be followed by a number")(s);
          }
          s = p;
-         I.NumStates = InitialStates;
+         if (NumSweeps < 1)
+         {
+            PANIC("StatesList format error: N*F^S requires positive S");
+         }
          for (int i = 0; i < NumSweeps; ++i)
          {
-            I.NumStates = round_states(InitialStates*std::pow(Factor,i+1));
+            I.NumStates = round_geometric_states(InitialStates * std::pow(Factor, i+1));
             Info.push_back(I);
          }
       }
       else
       {
-         PANIC("StatesList format error: N*I must be followed by ..M or ^S")(s);
+         PANIC("StatesList format error: N*F must be followed by ..M or ^S")(s);
       }
 
    }
