@@ -85,6 +85,7 @@ void ShowBasicInfo(IBCWavefunction const& Psi, std::ostream& out)
 
       out << "Sites incorporated into the window from the left unit cell = " << Psi.window_left_sites() << '\n';
       out << "Quantum number per unit cell (left) = " << Psi.left().qshift() << '\n';
+      out << "Log amplitude per unit cell (left) = " << formatting::format_complex(Psi.left().log_amplitude()) << '\n';
       out << "Left quantum number shift = " << Psi.left_qshift() << '\n';
    }
 
@@ -103,6 +104,7 @@ void ShowBasicInfo(IBCWavefunction const& Psi, std::ostream& out)
 
       out << "Sites incorporated into the window from the right unit cell = " << Psi.window_right_sites() << '\n';
       out << "Quantum number per unit cell (right) = " << Psi.right().qshift() << '\n';
+      out << "Log amplitude per unit cell (right) = " << formatting::format_complex(Psi.right().log_amplitude()) << '\n';
       out << "Right quantum number shift = " << Psi.right_qshift() << '\n';
    }
 

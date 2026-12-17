@@ -247,7 +247,10 @@ int main(int argc, char** argv)
       MatrixOperator GuessRho = Psi1.lambda_l();
       GuessRho = scalar_prod(herm(GuessRho), GuessRho);
 
-      InfiniteWavefunctionLeft PsiOut = InfiniteWavefunctionLeft::Construct(PsiNew, QShift, GuessRho, Verbose);
+      // Invert the scaling of the log amplitude in repeat().
+      double LogAmplitude = Psi1.log_amplitude() * (double(NewUnitCellSize) / UnitCellSize);
+      InfiniteWavefunctionLeft PsiOut = InfiniteWavefunctionLeft::Construct(
+         PsiNew, QShift, GuessRho, LogAmplitude, Verbose);
       Psi1 = InfiniteWavefunctionLeft();
       Psi2 = Psi1;
 
