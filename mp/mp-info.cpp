@@ -39,11 +39,15 @@ bool ShowCasimir = false;
 bool ShowDensity = false;
 bool ShowDegen = false;
 bool Quiet = false;
+bool SavedForRecovery = false;
 std::vector<int> Partition;
 
 void ShowBasicInfo(InfiniteWavefunctionLeft const& Psi, std::ostream& out)
 {
-   out << "Infinite wavefunction in the left canonical basis.\n";
+   if (SavedForRecovery)
+      out << "Infinite wavefunction saved for recovery. Check canonicalization before use.\n";
+   else
+      out << "Infinite wavefunction in the left canonical basis.\n";
    out << "Symmetry list = " << Psi.GetSymmetryList() << '\n';
    out << "Unit cell size = " << Psi.size() << '\n';
    out << "Quantum number per unit cell = " << Psi.qshift() << '\n';
@@ -517,6 +521,12 @@ int main(int argc, char** argv)
          ShowBasic = true;
 
       pvalue_ptr<MPWavefunction> Psi = pheap::OpenPersistent(WavefuncFile, mp_pheap::CacheSize(), true);
+
+      // The left-canonical storage type also holds recoverable mp-iapply output.
+      auto const Status = Psi->Attributes()["Canonicalization"].get_or_default(std::string());
+      SavedForRecovery = Status.starts_with("WARNING:");
+      if (SavedForRecovery && !ShowBasic)
+         std::cerr << Status << '\n';
 
       if (ShowBasic)
       {

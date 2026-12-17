@@ -26,7 +26,9 @@ tests:
         outputs:
           state: recovered
     expect:
-      - info_text: {state: saved, contains: "Canonicalization=Uncanonicalized applied cell"}
+      - info_text: {state: saved, contains: "Infinite wavefunction saved for recovery."}
+      - info_text: {state: saved, contains: "Canonicalization=WARNING: Uncanonicalized applied cell"}
+      - info_text: {state: recovered, contains: "Infinite wavefunction in the left canonical basis."}
       - info_text: {state: recovered, contains: "Canonicalization=Mixed"}
       - info_log_amplitude: {state: recovered, approx: 1.0, abs: 1e-12}
       - check_ortho_left_abs: {state: recovered, approx: 0.0, abs: 1e-12}

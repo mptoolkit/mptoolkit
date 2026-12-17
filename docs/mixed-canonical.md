@@ -251,7 +251,9 @@ the local intertwining relation on the returned tensors.
 If a finite result misses the tolerance, the solver warns on standard error
 and returns `Converged == false`. The command writes the wavefunction and records
 the warning in its history and the `Canonicalization` attribute shown by
-`mp-info`. A successful exit means the file was written. Check the reported
+`mp-info`. Its heading identifies a file saved for recovery. Detailed reports
+such as `mp-info --entropy` also print the warning on standard error.
+A successful exit means the file was written. Check the reported
 residuals before relying on its canonical form.
 
 * If the gauges close but the mixed or final residuals are too large, the

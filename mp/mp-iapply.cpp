@@ -173,7 +173,7 @@ int main(int argc, char** argv)
                ? "Uncanonicalized applied cell. Reorthogonalize before using the bond weights."
                : "Mixed canonicalization outside tolerance. Check with mp-check-ortho.";
             PsiPtr.mutate()->AppendHistoryNote(warning);
-            PsiPtr.mutate()->Attributes()["Canonicalization"] = warning;
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "WARNING: " + warning;
          }
          else if (PsiPtr->Attributes().count("Canonicalization"))
             PsiPtr.mutate()->Attributes()["Canonicalization"] = "Mixed";
