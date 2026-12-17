@@ -203,7 +203,7 @@ int main(int argc, char** argv)
          {
             // Reflection operators.
             Ref = I(0);
-            for (int i = 1; i < y/2; ++i)
+            for (int i = 1; 2*i < y; ++i)
                Ref = Ref(0) * Cell.swap_gate_no_sign(i, y-i);
 
             Lattice["Ry"] = prod_unit_left_to_right(UnitCellMPO(Ref(0)).MPO(), y);

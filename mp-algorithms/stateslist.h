@@ -25,19 +25,26 @@
   Created 2001-04-26 Ian McCulloch
   Heavily modified 2015-04-21
 
-  a StatesList is a sequence of directives, separated by whitespace or commas.
-  A single directive is of the following forms:
+  A StatesList is a sequence of directives separated by whitespace or commas.
+  A changing schedule starts at step i = 1. Each step is calculated from N
+  and rounded up independently. Write N separately to include step zero.
 
-  N..MxS             meaning: perform S sweeps, with the number of states increasing uniformly from N to M
-  N+IxS              meaning: perform S sweeps, starting with N states and increasing by I each sweel
-  NxS                meaning: perform S sweeps with N states in each sweep
-  N                  meaning: perform a single sweep with N states.
+  N*F..M   multiply by F until reaching M, limiting the last step to M
+  N*F^S    take S steps with N * F^i states
+  N..M^S   take S geometric steps with N * (M/N)^(i/S) states
+  N+I..M   add I until reaching M, limiting the last step to M
+  N+IxS    take S steps with N + i*I states
+  N..MxS   take S linear steps with N + (M-N)*i/S states
+  NxS, N^S repeat N for S sweeps
+  N        perform one sweep with N states
 
-  If just a single sweep is specified, then additionally flags can be specified, in any order,
-  w : wait for convergence (keep sweeping until the convergence criteria is satisfied)
-  t : test for convergence (do the convergence test and report only, don't wait if the criteria is not satisfied)
-  s : save the wavefunction at the end of the sweep (if combined with w, only save once converged)
-  v : calculate the variance at the end of this sweep
+  N*F..M and N+I..M accept a trailing xS for S additional sweeps at M.
+  A trailing z sets ZeroEnv on all sweeps in a directive, or just the
+  additional sweeps if xS follows the target M.
+
+  A single N also accepts w (wait and test for convergence), t (test for
+  convergence), s (save) and v (variance). Flag support depends on the driver.
+  See docs/dmrg-schedules.md for examples.
 */
 
 #if !defined(MPTOOLKIT_MP_ALGORITHMS_STATESLIST_H)
@@ -85,7 +92,7 @@ class StatesList
 
       void Append(std::string const& s);
 
-      // repeat the previous sweep n times (including the exising; add n-1 new sweeps)
+      // Repeat the previous sweep n times, including the existing sweep.
       void Repeat(int n);
 
       int size() const { return Info.size(); }

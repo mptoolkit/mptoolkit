@@ -4,6 +4,13 @@ imports:
   - ../recipes/mptoolkit-probes.yaml
 
 recipes:
+  # The staggered-field ground state fits even a tiny basis. Check the
+  # requested state counts directly, since the energy cannot distinguish them.
+  idmrg_schedule:
+    probe: mp-idmrg-s3e -e -b -u 2 -q 0 -w psi -H lat:H_stag -m {schedule} --seed 1
+    extract:
+      line_pattern: "Number of states at each sweep: %(rest)"
+
   idmrg_one_sweep_bench:
     action: mp-idmrg-s3e -e -b -u 2 -q 0 -w psi -H lat:H_stag -m 4x1 --seed 1
     env:
@@ -133,6 +140,39 @@ tests:
           attribute: LastEnergy
           approx: -1.0
           abs: 1e-12
+
+  idmrg_s3e_distinguishes_linear_and_geometric_ranges:
+    use: lat
+    expect:
+      - idmrg_schedule:
+          schedule: "10..40x2,10..40^2,10..30^2,40..10^2"
+          equals: "25 40 20 40 18 30 20 10"
+
+  idmrg_s3e_rounds_linear_ranges_up_in_both_directions:
+    use: lat
+    expect:
+      # The first two ranges have exact steps of +7 and -272.
+      # The last two require rounding fractional steps towards +infinity.
+      - idmrg_schedule:
+          schedule: "10..87x11,3000..8x11,10..15x3,15..10x3"
+          equals: >-
+            17 24 31 38 45 52 59 66 73 80 87
+            2728 2456 2184 1912 1640 1368 1096 824 552 280 8
+            12 14 15 14 12 10
+
+  idmrg_s3e_preserves_integer_steps_and_endpoints:
+    use: lat
+    expect:
+      - idmrg_schedule:
+          schedule: "1..32^5,7..29^1,10..10^2,10*2..10,100*1.1^2"
+          equals: "2 4 8 16 32 29 10 10 10 110 121"
+
+  idmrg_s3e_scales_from_the_initial_count_and_stops_at_the_target:
+    use: lat
+    expect:
+      - idmrg_schedule:
+          schedule: "10*1.5..50,10*1.5^4,40*0.5..10x2z"
+          equals: "15 23 34 50 15 23 34 51 20 10 10z 10z"
 
   idmrg_s3e_finishes_one_sweep_without_an_extra_optimization_sweep:
     use:

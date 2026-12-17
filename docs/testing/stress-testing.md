@@ -1,11 +1,17 @@
-# Manual Stress Testing
+# Stress Testing
 
-This note documents the manual stress-test wrapper:
+After CTest and the integration suites pass on a push to `main`, CMake CI
+runs 100 iterations of the single-site AKLT warm-start suite using the same
+Release binaries. The workflow reports a failure if any iteration fails or
+soft-fails. Download `aklt-stress-logs` from the Actions run for the summary
+and the log of each failed iteration.
 
-- [scripts/mptk-stress-test](../../scripts/mptk-stress-test)
+To reproduce the CI run from the Release build directory:
 
-It is intended for hunting intermittent failures that are too rare or too slow
-to turn into ordinary CI regressions.
+```bash
+OPENBLAS_NUM_THREADS=1 /path/to/mptoolkit-source/scripts/mptk-stress-test \
+  --bin-dir . --config Release --iterations 100
+```
 
 Examples:
 
@@ -44,9 +50,6 @@ Use `mptk-stress-test` when:
 - an eigensolver or orthogonalization path may depend on restart history
 - a test is too expensive or too nondeterministic to add directly to the main
   green suite
-
-This is intentionally a manual tool. It is useful for overnight runs and
-focused debugging, not for ordinary `make test-integration`.
 
 ## Default Target
 
