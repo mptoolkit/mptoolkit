@@ -17,7 +17,9 @@
 #include <iostream>
 #include <limits>
 #include <random>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 
 void test_mixed_symmetry();
 
@@ -71,6 +73,7 @@ void check_markov(double small, double gap, Complex shear, double scale, double 
 {
    auto psi = markov(small, gap, shear, scale, angle);
    auto result = mixed_canonicalize(psi, QuantumNumber(psi.GetSymmetryList()));
+   require(result.Converged, "Markov state did not converge");
    auto const D = result.Left.lambda_r();
    double measured = D.Basis1().dim(0) == 1 ? 0. : D(0,0)(1,1);
    std::cout << "small=" << small << " gap=" << gap << " shear=" << shear
@@ -255,12 +258,64 @@ void test_support()
            "Unexpected cutoff on a resolvable tiny amplitude");
 }
 
+void test_sweep_limit()
+{
+   auto psi = markov(0.4, 0.01, {0.3, 0.7}, 1.);
+   QuantumNumber q(psi.GetSymmetryList());
+   for (bool seeded : {false, true})
+   {
+      MixedCanonicalOptions opts;
+      opts.MaxSweeps = 1;
+      if (seeded)
+      {
+         auto D = RealDiagonalOperator::make_identity(psi.Basis2());
+         D(0,0)(0,0) = 0.6;
+         D(0,0)(1,1) = 0.8;
+         opts.RightBoundary = D;
+      }
+
+      std::ostringstream warning;
+      MixedCanonicalResult result;
+      {
+         struct RestoreCerr
+         {
+            std::streambuf* previous;
+            ~RestoreCerr() { std::cerr.rdbuf(previous); }
+         } restore{std::cerr.rdbuf(warning.rdbuf())};
+         result = mixed_canonicalize(psi, q, opts);
+      }
+      require(!result.Converged && result.StoredInput && result.Sweeps == 1,
+              "Sweep limit was not reported");
+      require(warning.str().find("WARNING") != std::string::npos &&
+              warning.str().find("mixed canonicalization") != std::string::npos,
+              "Missing mixed canonicalization warning");
+      require(result.Left.size() == 1 && result.Right.size() == 1 &&
+              result.Left.qshift() == q && result.Right.qshift() == q,
+              "Missing or invalid cell after sweep limit");
+      result.Left.check_structure();
+      result.Right.check_structure();
+      MatrixOperator L = result.Left.lambda_r(), R = result.Right.lambda_r();
+      require(std::abs(norm_frob(L) - 1.) < 1E-12 && norm_frob(L - R) < 1E-12 &&
+              std::isfinite(result.Left.log_amplitude()) &&
+              result.Left.log_amplitude() == result.Right.log_amplitude(),
+              "Inconsistent pair after sweep limit");
+
+      auto [input, seed] = get_left_canonical(result.Left);
+      opts.MaxSweeps = MixedCanonicalOptions{}.MaxSweeps;
+      opts.RightBoundary = seed;
+      auto recovered = mixed_canonicalize(input, q, opts);
+      auto const D = recovered.Left.lambda_r();
+      require(recovered.Converged && D.Basis1().dim(0) == 2 && std::abs(D(0,0)(1,1) - 0.4) < 3E-12,
+              "Did not recover the Markov spectrum with the normal sweep budget");
+   }
+}
+
 template <typename F>
 void reject(F f)
 {
    try { f(); }
    catch (std::exception const&) { return; }
-   throw std::runtime_error("Invalid or unconverged input accepted");
+   throw std::runtime_error("Invalid input accepted");
 }
 
 void test_rejection()
@@ -275,10 +330,11 @@ void test_rejection()
    bad.set_front(m);
    reject([&] { mixed_canonicalize(bad, q); });
    MixedCanonicalOptions opts;
-   opts.MaxSweeps = 1;
+   opts.MaxSweeps = 0;
    reject([&] { mixed_canonicalize(psi, q, opts); });
    opts = {};
-   opts.RankTolerance = 0.5;
+   // Both Schmidt values, 0.4 and sqrt(0.84), fall below this valid cutoff.
+   opts.RankTolerance = 0.99;
    reject([&] { mixed_canonicalize(psi, q, opts); });
 }
 
@@ -310,6 +366,7 @@ int main()
       test_scaled_cell();
       test_right_boundary();
       test_support();
+      test_sweep_limit();
       test_rejection();
       pheap::Shutdown();
    }

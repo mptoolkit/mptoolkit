@@ -44,7 +44,8 @@ auto const& right = pair.Right;
 
 * The default, also selected by `--mixed-canonical`, uses singular values of
   the mixed centre. This can take many sweeps for a small transfer gap.
-  If it cannot meet the residual checks, it reports the failure.
+  Use `--max-sweeps N` to set the trial budget per direction and for the
+  mixed iteration. The default is 512.
 * `--legacy-canonical` uses the density-matrix algorithm explicitly.
   It can be faster. Computing $\lambda$ from a density eigenvalue
   $\lambda^2$ limits the accuracy of small amplitudes.
@@ -232,8 +233,35 @@ small projection that leads to a large change of state.
 combines all local defects and the shifted closure in quadrature.
 `MaxDiscardedNorm` and `MaxSupportError` track support reduction.
 `MaxIsometryError` and `MaxCentreError` check both Gram identities and
-the local intertwining relation on the returned tensors. A failed check
-or an exhausted iteration budget raises an exception.
+the local intertwining relation on the returned tensors.
+
+## Recovering an unconverged state
+
+If a finite result misses the tolerance, the solver warns on standard error
+and returns `Converged == false`. The command writes the wavefunction and records
+the warning in its history and the `Canonicalization` attribute shown by
+`mp-info`. A successful exit means the file was written. Check the reported
+residuals before relying on its canonical form.
+
+* If the gauges close but the mixed or final residuals are too large, the
+  output contains the approximate canonical tensors.
+* If the gauges fail to close, the two growth rates disagree, or the
+  support projection would change the state beyond tolerance, closing
+  the cell could change its physical amplitudes. In this case
+  `StoredInput == true`. Both orientations contain the original tensors
+  supplied to the solver, with normalized identity matrices as provisional
+  bond weights. For `mp-iapply` these tensors already include the operator.
+  Reorthogonalize before measuring observables or truncating.
+
+For example, apply the identity to the saved cell with a larger sweep budget
+and check the resulting file.
+
+```sh
+mp-iapply --max-sweeps 1024 'lat:prod_unit(I(0))' saved recovered
+mp-check-ortho recovered
+```
+
+Invalid input, nonfinite values and empty support still raise exceptions.
 
 ## Limits
 

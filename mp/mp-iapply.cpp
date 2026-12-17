@@ -49,6 +49,7 @@ int main(int argc, char** argv)
       bool AssumeOrthogonal = false;
       bool MixedCanonical = false;
       bool LegacyCanonical = false;
+      MixedCanonicalOptions Options;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
@@ -59,6 +60,8 @@ int main(int argc, char** argv)
           "use mixed canonicalization (default for a simple dominant fixed point)")
          ("legacy-canonical", prog_opt::bool_switch(&LegacyCanonical),
           "use the previous density-matrix orthogonalization")
+         ("max-sweeps", prog_opt::value(&Options.MaxSweeps),
+          "limit mixed canonicalization sweeps per direction (default 512)")
          ("force,f", prog_opt::bool_switch(&Force),
           "allow overwriting the output file, if it already exists")
          ("verbose,v",  prog_opt_ext::accum_value(&Verbose),
@@ -101,6 +104,8 @@ int main(int argc, char** argv)
 
       if (int(AssumeOrthogonal) + int(MixedCanonical) + int(LegacyCanonical) > 1)
          throw prog_opt::error("choose only one of --mixed-canonical, --legacy-canonical and --assume-orthogonal");
+      if (vm.count("max-sweeps") && (LegacyCanonical || AssumeOrthogonal || Options.MaxSweeps < 1))
+         throw prog_opt::error("--max-sweeps requires mixed canonicalization and a positive count");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -151,7 +156,6 @@ int main(int argc, char** argv)
 
       if (!LegacyCanonical && !AssumeOrthogonal)
       {
-         MixedCanonicalOptions Options;
          if (StringOp.Basis2().size() == 1 && is_scalar(StringOp.Basis2()[0]) && PsiL.Basis2() == Psi.Basis2())
             Options.RightBoundary = Psi.lambda_r();
          MixedCanonicalResult Result;
@@ -163,7 +167,17 @@ int main(int argc, char** argv)
          {
             throw std::runtime_error(std::string(e.what()) + ". Use --legacy-canonical to try density-matrix orthogonalization.");
          }
-         if (Verbose > 0)
+         if (!Result.Converged)
+         {
+            std::string warning = Result.StoredInput
+               ? "Uncanonicalized applied cell. Reorthogonalize before using the bond weights."
+               : "Mixed canonicalization outside tolerance. Check with mp-check-ortho.";
+            PsiPtr.mutate()->AppendHistoryNote(warning);
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = warning;
+         }
+         else if (PsiPtr->Attributes().count("Canonicalization"))
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "Mixed";
+         if (Verbose > 0 && !Result.StoredInput)
             std::cout << "Mixed canonicalization used up to " << Result.Sweeps
                       << " sweeps per direction, mixed transfer iterations " << Result.MixedIterations << '\n'
                       << "Gauge residual " << Result.GaugeResidual
@@ -187,6 +201,8 @@ int main(int argc, char** argv)
          RealDiagonalOperator Lambda = Psi.lambda_r();
          MatrixOperator Rho = Lambda*Lambda;
          PsiPtr.mutate()->Wavefunction() = InfiniteWavefunctionLeft::Construct(PsiL, QShift, Rho, Psi.log_amplitude(), Verbose);
+         if (PsiPtr->Attributes().count("Canonicalization"))
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "Legacy";
       }
 
       PsiPtr.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));

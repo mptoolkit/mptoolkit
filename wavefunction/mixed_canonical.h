@@ -48,13 +48,18 @@ struct MixedCanonicalResult
    double MixedResidual = 0;
    double MaxDiscardedNorm = 0;
    double MaxSupportError = 0;
+   // False if a finite pair was recovered outside the requested accuracy.
+   bool Converged = false;
+   // Both orientations contain the original cell with provisional bond weights.
+   bool StoredInput = false;
    double MaxIsometryError = 0;
    double MaxCentreError = 0;
 };
 
 // Experimental, for a nonzero iMPS with a simple dominant fixed point.
 // Both results carry the same per-cell log amplitude and Schmidt values.
-// Throws on failure to close the gauges or meet the residual checks.
+// Warns and returns a recoverable pair if the residual checks fail.
+// Invalid input, nonfinite results and empty support remain errors.
 MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi,
                                        QuantumNumber const& QShift,
                                        MixedCanonicalOptions const& Options = {});

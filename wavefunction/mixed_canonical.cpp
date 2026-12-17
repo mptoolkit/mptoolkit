@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -286,12 +287,20 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    double previous = 0;
    MatrixOperator fallback;
    bool accelerated = false;
+   // If the sweep budget expires, reconstruct from the best finite trial.
+   MatrixOperator bestSeed = seed;
+   double bestError = std::numeric_limits<double>::infinity();
    for (int step = 1; step <= options.MaxSweeps; ++step)
    {
       auto cell = sweep(raw, q, seed, left);
       Sample now{cell.Next, cell.Next - seed};
       double const error = norm_frob(now.Error);
       require(std::isfinite(error), "Nonfinite iMPS gauge residual");
+      if (error < bestError)
+      {
+         bestSeed = seed;
+         bestError = error;
+      }
       // Large blocks can plateau a few ulps above the target. If an
       // accelerated step no longer improves the residual, try the
       // usual final refinement within the same closure tolerance.
@@ -346,17 +355,16 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
             history.pop_front();
       }
    }
-   throw std::runtime_error(left ? "Left iMPS gauge did not converge" : "Right iMPS gauge did not converge");
+   return {std::move(bestSeed), {}, bestError, options.MaxSweeps};
 }
 
 // Reconstruct the isometries only once, using the original SVD sweep
 // to resolve weak rows and columns, and recheck the actual closure.
-void finish_gauge(Gauge& g, Sites const& raw, QuantumNumber const& q, bool left,
-                  MixedCanonicalOptions const& options)
+void finish_gauge(Gauge& g, Sites const& raw, QuantumNumber const& q, bool left)
 {
    g.Cell = sweep(raw, q, g.Seed, left, true);
    g.Error = norm_frob(g.Cell.Next - g.Seed);
-   require(g.Error <= options.Tolerance, "Reconstructed iMPS gauge did not close");
+   require(std::isfinite(g.Error) && std::isfinite(g.Cell.LogScale), "Nonfinite reconstructed iMPS gauge");
 }
 
 // Re-express the input at the seam in the singular basis of a first
@@ -366,6 +374,11 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
                   MixedCanonicalOptions options, MatrixOperator const* initial = nullptr)
 {
    auto first = iterate_gauge(raw, q, left, options, true, initial);
+   if (first.Steps == options.MaxSweeps)
+   {
+      finish_gauge(first, raw, q, left);
+      return first;
+   }
    Factors f(first.Seed, Factors::Left);
    auto const& d = std::as_const(f.D);
    double smallest = 1, largest = 0;
@@ -377,7 +390,7 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       }
    if (first.Error <= options.Tolerance * 0.1 && smallest >= 1E-4 * largest)
    {
-      finish_gauge(first, raw, q, left, options);
+      finish_gauge(first, raw, q, left);
       return first;
    }
    // Transport the same unitary to both cuts. Its action cancels in
@@ -393,7 +406,7 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    // to avoid cancellation in the smallest singular directions.
    MatrixOperator warm = d;
    auto g = iterate_gauge(rotated, q, left, options, false, &warm);
-   finish_gauge(g, rotated, q, left, options);
+   finish_gauge(g, rotated, q, left);
    g.Seed = (U * g.Seed) * herm(U);
    auto& A = g.Cell.Isometries;
    A.front() = ul * A.front();
@@ -437,7 +450,7 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
    if (error <= options.Tolerance * 0.03 && same_scale(logScale, cell.LogScale, options.Tolerance))
    {
       auto result = refine(raw, q, false, options, {std::move(seed), std::move(cell), error, 1});
-      finish_gauge(result, raw, q, false, options);
+      finish_gauge(result, raw, q, false);
       return result;
    }
 
@@ -453,7 +466,7 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
    if (full && error > options.Tolerance * 0.03)
    {
       auto warm = solve_gauge(raw, q, false, remaining, &cell.Next);
-      if (same_scale(logScale, warm.Cell.LogScale, options.Tolerance))
+      if (same_scale(logScale, warm.Cell.LogScale, options.Tolerance) || warm.Steps == remaining.MaxSweeps)
       {
          ++warm.Steps;
          return warm;
@@ -477,6 +490,8 @@ mixed_centres(Gauge const& left, Gauge const& right, QuantumNumber const& q,
    auto const& B = right.Cell.Isometries;
    std::vector<MatrixOperator> C(A.size() + 1);
    C[0] = normalized(left.Seed * delta_shift(right.Seed, q));
+   std::vector<MatrixOperator> best;
+   result.MixedResidual = std::numeric_limits<double>::infinity();
    for (int step = 0; step < options.MaxSweeps; ++step)
    {
       double defect = 0;
@@ -487,13 +502,21 @@ mixed_centres(Gauge const& left, Gauge const& right, QuantumNumber const& q,
       }
       MatrixOperator next = delta_shift(C.back(), q);
       result.MixedIterations = step + 1;
-      result.MixedResidual = std::hypot(defect, norm_frob(next - C[0]));
-      if (result.MixedResidual <= options.Tolerance)
-         return C;
+      double const residual = std::hypot(defect, norm_frob(next - C[0]));
+      require(std::isfinite(residual), "Nonfinite mixed transfer residual");
+      if (residual < result.MixedResidual)
+      {
+         result.MixedResidual = residual;
+         if (residual <= options.Tolerance)
+            return C;
+         best = C;
+      }
+      if (step + 1 == options.MaxSweeps || norm_frob(C[0] + next) == 0)
+         break;
       // Damping avoids cycling on peripheral eigenvalues away from +1.
       C[0] = normalized(C[0] + next);
    }
-   throw std::runtime_error("Mixed centre did not close across the unit cell");
+   return best;
 }
 
 struct Cut
@@ -535,8 +558,7 @@ Cut schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
          columns.emplace_back(i, n);
       }
    }
-   require(kept.size() && discarded <= options.Tolerance,
-           "Removing numerical null directions would exceed the tolerance");
+   require(kept.size() && std::isfinite(discarded), "No finite Schmidt support remains");
    result.MaxDiscardedNorm = std::max(result.MaxDiscardedNorm, discarded);
    if (kept == full)
       return {f.U, f.Vh, f.D};
@@ -590,6 +612,29 @@ struct MixedCanonicalBuilder
          psi.push_back_lambda(c.Lambda);
       psi.check_structure();
    }
+
+   // An unclosed gauge leaves an extra matrix at the cell boundary.
+   // Dropping it changes the state. Preserve every input tensor instead,
+   // with normalized identity factors as seeds for a later solve.
+   static MixedCanonicalResult recover(Sites const& raw, QuantumNumber const& q,
+                                       MixedCanonicalResult result)
+   {
+      std::vector<Cut> cuts(raw.size()+1);
+      for (std::size_t j = 0; j <= raw.size(); ++j)
+      {
+         auto const& bond = j == 0 ? raw.front().Basis1() : raw[j-1].Basis2();
+         auto& d = cuts[j].Lambda;
+         d = RealDiagonalOperator::make_identity(bond);
+         d *= inverse_scale(norm_frob(MatrixOperator(d)));
+      }
+      store(result.Left, q, 0., raw, cuts);
+      store(result.Right, q, 0., raw, cuts);
+      result.StoredInput = true;
+      std::cerr << "WARNING: mixed canonicalization could not preserve the state in canonical form. "
+                   "Returning the original cell with provisional bond weights. "
+                   "Reorthogonalize before using the weights or truncating.\n";
+      return result;
+   }
 };
 
 MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNumber const& QShift,
@@ -622,8 +667,12 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
    result.Sweeps = std::max(left.Steps, right.Steps);
    result.GaugeResidual = std::max(left.Error, right.Error);
    double const logL = left.Cell.LogScale, logR = right.Cell.LogScale;
-   require(same_scale(logL, logR, options.Tolerance),
-           "Left and right iMPS gauges disagree on the cell amplitude");
+   if (result.GaugeResidual > options.Tolerance || !same_scale(logL, logR, options.Tolerance))
+   {
+      std::cerr << "Gauge residual " << result.GaugeResidual << ", log amplitude difference "
+                << std::abs(logL-logR) << ", tolerance " << options.Tolerance << '\n';
+      return MixedCanonicalBuilder::recover(raw, QShift, std::move(result));
+   }
 
    auto C = mixed_centres(left, right, QShift, options, result);
    std::vector<Cut> cuts(C.size());
@@ -655,14 +704,27 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
          B[j] = ReshapeFromBasis2(b.U * b.Vh, B[j].LocalBasis(), B[j].Basis2());
          // Check the projected centre tensor in its original coordinates.
          double change = norm_frob(original - (l.U * (A[j] * C1)) * r.Vh);
-         require(change <= options.Tolerance, "Numerical support projection changed the centre tensor");
+         require(std::isfinite(change), "Nonfinite support projection error");
          result.MaxSupportError = std::max(result.MaxSupportError, change);
       }
       check_pair(A[j], B[j], C0, C1, result);
    }
-   require(result.MaxIsometryError <= options.Tolerance && result.MaxCentreError <= options.Tolerance,
-           "Mixed canonicalization failed the final isometry or centre check");
+   if (result.MaxDiscardedNorm > options.Tolerance || result.MaxSupportError > options.Tolerance)
+   {
+      std::cerr << "Discarded norm " << result.MaxDiscardedNorm << ", support error "
+                << result.MaxSupportError << ", tolerance " << options.Tolerance << '\n';
+      return MixedCanonicalBuilder::recover(raw, QShift, std::move(result));
+   }
    MixedCanonicalBuilder::store(result.Left, QShift, (logL+logR)/2, A, cuts);
    MixedCanonicalBuilder::store(result.Right, QShift, (logL+logR)/2, B, cuts);
+   result.Converged = std::max({result.MixedResidual, result.MaxIsometryError,
+                                result.MaxCentreError}) <= options.Tolerance;
+   if (!result.Converged)
+      std::cerr << "WARNING: mixed canonicalization did not meet tolerance " << options.Tolerance
+                << ". Returning an approximate wavefunction. Check with mp-check-ortho.\n"
+                << "  Gauge residual " << result.GaugeResidual << ", mixed residual " << result.MixedResidual
+                << ", log amplitude difference " << std::abs(logL-logR) << '\n'
+                << "  Max isometry error " << result.MaxIsometryError << ", centre error " << result.MaxCentreError
+                << ", discarded norm " << result.MaxDiscardedNorm << ", support error " << result.MaxSupportError << '\n';
    return result;
 }
