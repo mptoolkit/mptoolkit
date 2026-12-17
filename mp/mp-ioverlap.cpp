@@ -47,16 +47,20 @@ struct TransEigenInfo
 // sort the magnitude of the eigenvalue in reverse order
 bool operator<(TransEigenInfo const& x, TransEigenInfo const& y)
 {
-   return LinearAlgebra::norm_frob_sq(x.x) > LinearAlgebra::norm_frob_sq(y.x);
+   return std::abs(x.x) > std::abs(y.x);
 }
 
 void PrintFormat(QuantumNumber const& q, int n, std::complex<double> x,
                  bool ShowSector, bool ShowNum, bool ShowRealPart, bool ShowImagPart,
                  bool ShowCorrLength, bool ShowRate, bool ShowMagnitude, bool ShowArgument,
-                 bool ShowRadians, double ScaleFactor)
+                 bool ShowRadians, double ScaleFactor, double CellLogAmplitude)
 {
    std::string SectorStr = ConvertToString(q);
-   std::complex<double> Value = std::pow(x, ScaleFactor);
+   // The common-cell overlap can overflow even when the requested rate
+   // and magnitude are finite. Keep the phase independent of its magnitude.
+   double const Rate = (std::log(std::abs(x)) + CellLogAmplitude) * ScaleFactor;
+   double const Magnitude = (ShowRealPart || ShowImagPart || ShowMagnitude) ? std::exp(Rate) : 0.0;
+   auto const Phase = std::polar(1.0, std::arg(x) * ScaleFactor);
    if (ShowSector)
       std::cout << std::setw(11) << SectorStr << ' ';
    if (ShowNum)
@@ -65,30 +69,28 @@ void PrintFormat(QuantumNumber const& q, int n, std::complex<double> x,
    }
    if (ShowRealPart)
    {
-      std::cout << std::setw(20) << Value.real() << "    ";
+      std::cout << std::setw(20) << Magnitude * Phase.real() << "    ";
    }
    if (ShowImagPart)
    {
-      std::cout << std::setw(20) << Value.imag() << "    ";
+      std::cout << std::setw(20) << Magnitude * Phase.imag() << "    ";
    }
    if (ShowCorrLength)
    {
-      std::cout << std::setw(20) << (-1.0/std::log(LinearAlgebra::norm_frob(Value)))
-                << "    ";
+      std::cout << std::setw(20) << (-1.0/Rate) << "    ";
    }
    if (ShowRate)
    {
       // NOTE: we don't negate the log term here
-      std::cout << std::setw(20) << (std::log(LinearAlgebra::norm_frob(Value)))
-                << "    ";
+      std::cout << std::setw(20) << Rate << "    ";
    }
    if (ShowMagnitude)
    {
-      std::cout << std::setw(20) << LinearAlgebra::norm_frob(Value) << "    ";
+      std::cout << std::setw(20) << Magnitude << "    ";
    }
    if (ShowArgument)
    {
-      double Arg =  std::atan2(Value.imag(), Value.real());
+      double Arg =  std::arg(Phase);
       if (!ShowRadians)
          Arg *= 180.0 / math_const::pi;
       std::cout << std::setw(20) << Arg << "    ";
@@ -416,7 +418,7 @@ int main(int argc, char** argv)
             std::cout << "#actual size of wavefunction is " << Size << '\n';
          }
          std::cout << "#psi1 log amplitude per unit cell size is "
-            << Psi1.log_amplitude() * (double(UnitCellSize)/Psi2.size()) << '\n';
+            << Psi1.log_amplitude() * (double(UnitCellSize)/Psi1.size()) << '\n';
          std::cout << "#psi2 log amplitude per unit cell size is "
             << Psi2.log_amplitude() * (double(UnitCellSize)/Psi2.size()) << '\n';
          if (Scale)
@@ -446,7 +448,10 @@ int main(int argc, char** argv)
       }
       std::cout << std::left;
 
-      double ScaleFactor = 0;  // sentinel value - we set this once we get the acual length from overlap()
+      // Both states and the string have already been repeated to Size.
+      // Removing the common positive prefactor also preserves the sort order.
+      double const CellLogAmplitude = Scale ? 0.0 : Psi1.log_amplitude() + Psi2.log_amplitude();
+      double const ScaleFactor = double(UnitCellSize) / Size;
 
       // Calculate the actual overlaps
       std::vector<TransEigenInfo> EigenList;
@@ -454,11 +459,8 @@ int main(int argc, char** argv)
       {
          if (Verbose >= 2)
             std::cerr << "Evaluating sector " << (*I) << '\n';
-         //BasicFiniteMPO StringOp = BasicFiniteMPO::make_identity(ExtractLocalBasis(Psi2.Psi));
          std::vector<std::complex<double>> Eigen;
-         int Length;
-         std::tie(Eigen, Length) = overlap(Psi1, StringOp, Psi2, NumEigen, *I, !Scale, Tol, Verbose);
-         ScaleFactor = double(UnitCellSize) / double(Length);
+         std::tie(Eigen, std::ignore) = overlap(Psi1, StringOp, Psi2, NumEigen, *I, false, Tol, Verbose);
          while (PadZero && Eigen.size() < NumEigen)  // pad the eigenvalues to NumEigen, if requested
          {
             Eigen.push_back({0.0, 0.0});
@@ -478,7 +480,7 @@ int main(int argc, char** argv)
             for (auto const& e : Eigen)
             {
                PrintFormat(*I, n++, e, ShowSector, ShowNum, ShowRealPart, ShowImagPart,
-                  ShowCorrLength, ShowRate, ShowMagnitude, ShowArgument, ShowRadians, ScaleFactor);
+                  ShowCorrLength, ShowRate, ShowMagnitude, ShowArgument, ShowRadians, ScaleFactor, CellLogAmplitude);
                std::cout << std::endl;
             }
 
@@ -517,7 +519,8 @@ int main(int argc, char** argv)
          }
          for (auto const& e : EigenList)
          {
-            PrintFormat(e.q, e.n, e.x, ShowSector, ShowNum, ShowRealPart, ShowImagPart, ShowCorrLength, ShowRate, ShowMagnitude, ShowArgument, ShowRadians, ScaleFactor);
+            PrintFormat(e.q, e.n, e.x, ShowSector, ShowNum, ShowRealPart, ShowImagPart,
+                        ShowCorrLength, ShowRate, ShowMagnitude, ShowArgument, ShowRadians, ScaleFactor, CellLogAmplitude);
             if (!OneLine)
                std::cout << '\n';
          }

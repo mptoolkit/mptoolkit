@@ -657,7 +657,6 @@ int main(int argc, char** argv)
          std::cout << "#quantum number sector is " << q << '\n';
       }
 
-      std::complex<double> lambda;
       MatrixOperator TLeft, TRight;
 
       LinearAlgebra::Vector<MatrixOperator> LV, RV;
@@ -667,13 +666,17 @@ int main(int argc, char** argv)
          std::cerr << basename(argv[0]) << ": fatal: transfer matrix is too small, cannot calculate eigenvalue " << WhichEigenvalue << ".\n";
          return 1;
       }
-      lambda = Vec[WhichEigenvalue];
+      auto const lambda = Vec[WhichEigenvalue];
+      double const CellLogAmplitude = Psi1.log_amplitude() + Psi2.log_amplitude();
+      auto const ReportedLambda = ScaleFactor == 1.0 ? lambda : std::pow(lambda, ScaleFactor);
+      double const ReportedLogAmplitude = CellLogAmplitude * ScaleFactor;
       TLeft = LV[WhichEigenvalue];
       TRight = RV[WhichEigenvalue];
 
       if (!Quiet && !JsonOutput)
       {
-         std::cout << "#transfer matrix eigenvalue = " << formatting::format_complex(lambda) << '\n';
+         std::cout << "#transfer matrix eigenvalue = " << formatting::format_complex(ReportedLambda) << '\n';
+         std::cout << "#log amplitude = " << ReportedLogAmplitude << '\n';
       }
 
       // Estimate the condition number
@@ -720,16 +723,8 @@ int main(int argc, char** argv)
       LinearWavefunction Phi1 = get_left_canonical(Psi1).first;
       LinearWavefunction Phi2 = get_left_canonical(Psi2).first;
 
-      // This does the equivalent.  Probably would have been easier to implement it this way in the first place,
-      // but maybe more general to have lambda as an explicit argument?
-      auto lambda0 = std::pow(lambda, UnitCellSize / Psi1.size());
-      double LogAmplitude = Psi1.log_amplitude()*(UnitCellSize/Psi1.size()) + Psi2.log_amplitude()*(UnitCellSize/Psi2.size());
-      if (!Quiet && !JsonOutput)
-      {
-         std::cout << "#log amplitude = " << LogAmplitude << '\n';
-      }
+      // Normalize the transfer eigenvalue for the moment calculation.
       Phi2 *= (1.0 / lambda);
-      lambda = 1.0;
 
       // first power
       std::vector<KMatrixPolyType> E;
@@ -802,17 +797,15 @@ int main(int argc, char** argv)
             std::cout << '\n';
 
          std::vector<std::complex<double>> Cumulants = MomentsToCumulants(Moments, Tol, Quiet);
-         // the 0th cumulant is the log of the transfer matrix evalue.  This is because
-         // the cumulants come from the generating function
-         // F(t) = 1/N log <LHS|exp(tX)|RHS> for the operator X, so the 0th order cumulant is
-         // log <LHS|RHS> = log lambda
-         Cumulants[0] = std::log(lambda0) + LogAmplitude;
+         // Keep every cumulant in common-cell units. Both output paths
+         // apply ScaleFactor once, including to the phase of log(lambda).
+         Cumulants[0] = std::log(lambda) + CellLogAmplitude;
          if (JsonOutput)
          {
             EmitCumulantsJson(std::cout, Psi1Str, Psi2Str, OpStr, ToString(q),
                               WhichEigenvalue, Power, UnitCellSize, Degree, Rotate,
                               Reflect, Conj, Tol, UnityEpsilon, ScaleFactor,
-                              lambda0, LogAmplitude, Cumulants);
+                              ReportedLambda, ReportedLogAmplitude, Cumulants);
          }
          else
          {
