@@ -404,6 +404,7 @@ set(MPTK_CORE_SOURCES
   wavefunction/infinitewavefunctionleft.cpp
   wavefunction/infinitewavefunctionright.cpp
   wavefunction/linearwavefunction.cpp
+  wavefunction/mixed_canonical.cpp
   wavefunction/mpwavefunction.cpp
   wavefunction/operator_actions.cpp
   wavefunction/trace_distance.cpp
@@ -624,6 +625,11 @@ mptk_add_executable(test-trace-distance tests/helpers/test-trace-distance.cpp te
 target_sources(test-trace-distance PRIVATE tests/helpers/trace-distance-finite.cpp)
 add_test(NAME wavefunction.trace-distance COMMAND test-trace-distance)
 set_tests_properties(wavefunction.trace-distance PROPERTIES TIMEOUT 60)
+
+mptk_add_executable(test-mixed-canonical tests/helpers/test-mixed-canonical.cpp tests)
+target_sources(test-mixed-canonical PRIVATE tests/helpers/mixed-canonical-symmetry.cpp)
+add_test(NAME wavefunction.mixed-canonical COMMAND test-mixed-canonical)
+set_tests_properties(wavefunction.mixed-canonical PROPERTIES TIMEOUT 60)
 
 mptk_add_executable(test-kondo tests/helpers/test-kondo.cpp tests)
 add_test(NAME models.kondo COMMAND test-kondo)

@@ -19,6 +19,7 @@
 // ENDHEADER
 
 #include "mp/copyright.h"
+#include "wavefunction/mixed_canonical.h"
 #include "wavefunction/mpwavefunction.h"
 #include "common/environment.h"
 #include "common/terminal.h"
@@ -31,6 +32,7 @@
 #include "lattice/unitcell-parser.h"
 #include "lattice/infinite-parser.h"
 #include "common/statistics.h"
+#include <utility>
 
 namespace prog_opt = boost::program_options;
 
@@ -45,12 +47,15 @@ int main(int argc, char** argv)
       std::string OutputFile;
       bool Force = false;
       bool AssumeOrthogonal = false;
+      bool MixedCanonical = false;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
          ("help", "show this help message")
          ("assume-orthogonal", prog_opt::bool_switch(&AssumeOrthogonal),
           "skip the orthogonalization step")
+         ("mixed-canonical", prog_opt::bool_switch(&MixedCanonical),
+          "use experimental mixed canonicalization to retain small Schmidt values")
          ("force,f", prog_opt::bool_switch(&Force),
           "allow overwriting the output file, if it already exists")
          ("verbose,v",  prog_opt_ext::accum_value(&Verbose),
@@ -92,6 +97,9 @@ int main(int argc, char** argv)
 
          return 1;
       }
+
+      if (AssumeOrthogonal && MixedCanonical)
+         throw prog_opt::error("--mixed-canonical and --assume-orthogonal are mutually exclusive");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -140,7 +148,25 @@ int main(int argc, char** argv)
 
       QuantumNumber QShift = delta_shift(Psi.qshift(), StringOp.qshift());
 
-      if (AssumeOrthogonal)
+      if (MixedCanonical)
+      {
+         auto Result = mixed_canonicalize(PsiL, QShift);
+         if (Verbose > 0)
+            std::cout << "Mixed canonicalization used up to " << Result.Sweeps
+                      << " sweeps per direction and " << Result.MixedIterations
+                      << " mixed transfer step(s)\n"
+                      << "Gauge residual " << Result.GaugeResidual
+                      << ", mixed residual " << Result.MixedResidual << '\n'
+                      << "Max isometry error " << Result.MaxIsometryError
+                      << ", max centre error " << Result.MaxCentreError
+                      << ", max discarded norm " << Result.MaxDiscardedNorm
+                      << ", max support error " << Result.MaxSupportError << '\n';
+         // Like Construct, normalize the applied state and retain the input cell amplitude.
+         Result.Left.normalize();
+         Result.Left.scale_log(Psi.log_amplitude());
+         PsiPtr.mutate()->Wavefunction() = std::move(Result.Left);
+      }
+      else if (AssumeOrthogonal)
       {
          RealDiagonalOperator Lambda = Psi.lambda_r();
          PsiPtr.mutate()->Wavefunction() = InfiniteWavefunctionLeft::ConstructFromOrthogonal(PsiL, QShift, Lambda, Psi.log_amplitude(), Verbose);

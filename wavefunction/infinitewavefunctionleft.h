@@ -146,6 +146,8 @@ class InfiniteWavefunctionLeft : public CanonicalWavefunctionBase
       // The wavefunction amplitude (log) per unit cell
       double LogAmplitude;
 
+      friend struct MixedCanonicalBuilder;
+
       // All functions that can modify the internal representation but preserve the canonical form
       // are friend functions.  This is so that we have a central list of such functions,
       // so can update them if the class changes.
