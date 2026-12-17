@@ -306,7 +306,13 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       // usual final refinement within the same closure tolerance.
       bool const stalled = accelerated && error >= previous;
       if (error <= options.Tolerance * 0.03 || (stalled && error <= options.Tolerance * 0.1))
+      {
+         // A change of basis would repeat the refinement sweeps.
+         // Wait until solve_gauge has selected the final basis.
+         if (preliminary)
+            return {seed, std::move(cell), error, step};
          return refine(raw, q, left, options, {seed, std::move(cell), error, step});
+      }
       // A nearly singular boundary factor can stagnate in a dense
       // basis. Reorient the cut before demanding the final accuracy.
       if (preliminary && step >= 32 && error < 1E-9)
@@ -390,6 +396,7 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       }
    if (first.Error <= options.Tolerance * 0.1 && smallest >= 1E-4 * largest)
    {
+      first = refine(raw, q, left, options, std::move(first));
       finish_gauge(first, raw, q, left);
       return first;
    }
@@ -580,13 +587,37 @@ Cut schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
    return {f.U * P, herm(P) * f.Vh, Lambda};
 }
 
-void check_pair(StateComponent const& A, StateComponent const& B, MatrixOperator const& C0,
-                MatrixOperator const& C1, MixedCanonicalResult& result)
+void check_pair(StateComponent& A, StateComponent& B, MatrixOperator const& C0,
+                MatrixOperator const& C1, double tolerance, MixedCanonicalResult& result)
 {
    auto const I = MatrixOperator::make_identity(A.Basis1());
    auto const J = MatrixOperator::make_identity(A.Basis2());
-   double const l = norm_frob(operator_prod(herm(A), I, A) - J);
-   double const r = norm_frob(operator_prod(B, J, herm(B)) - I);
+   auto const left = J - operator_prod(herm(A), I, A);
+   auto const right = I - operator_prod(B, J, herm(B));
+   double l = norm_frob(left);
+   double r = norm_frob(right);
+   // On large bonds, roundoff from products of isometries accumulates
+   // in the Frobenius norm. One Newton step towards the polar factor
+   // squares the defect. Bound its effect in the centre tensor norm.
+   double const limit = std::sqrt(std::numeric_limits<double>::epsilon());
+   if (l > tolerance && l < limit)
+   {
+      auto correction = A * (0.5 * left);
+      if (norm_frob(correction * C1) <= tolerance)
+      {
+         A += correction;
+         l = norm_frob(operator_prod(herm(A), I, A) - J);
+      }
+   }
+   if (r > tolerance && r < limit)
+   {
+      auto correction = (0.5 * right) * B;
+      if (norm_frob(C0 * correction) <= tolerance)
+      {
+         B += correction;
+         r = norm_frob(operator_prod(B, J, herm(B)) - I);
+      }
+   }
    double const e = norm_frob(A * C1 - C0 * B);
    require(std::isfinite(l) && std::isfinite(r) && std::isfinite(e), "Nonfinite canonical residual");
    result.MaxIsometryError = std::max({result.MaxIsometryError, l, r});
@@ -702,12 +733,15 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
          Factors a(ReshapeBasis1(A[j] * C1)), b(ReshapeBasis2(C0 * B[j]));
          A[j] = ReshapeFromBasis1(a.U * a.Vh, A[j].LocalBasis(), A[j].Basis1());
          B[j] = ReshapeFromBasis2(b.U * b.Vh, B[j].LocalBasis(), B[j].Basis2());
+      }
+      check_pair(A[j], B[j], C0, C1, options.Tolerance, result);
+      if (reduced)
+      {
          // Check the projected centre tensor in its original coordinates.
          double change = norm_frob(original - (l.U * (A[j] * C1)) * r.Vh);
          require(std::isfinite(change), "Nonfinite support projection error");
          result.MaxSupportError = std::max(result.MaxSupportError, change);
       }
-      check_pair(A[j], B[j], C0, C1, result);
    }
    if (result.MaxDiscardedNorm > options.Tolerance || result.MaxSupportError > options.Tolerance)
    {

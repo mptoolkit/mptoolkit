@@ -177,6 +177,8 @@ difference on the left directly.
    gauge. If progress stalls away from closure, restart once from the
    identity so slow directions can become visible again.
 
+   The final refinement runs once in the chosen basis. If the boundary
+   needs a rotation, this saves refining the preliminary estimate twice.
    Finally, repeat a single sweep in each direction with full thin SVDs.
    For $U D V^\dagger$, pass $D V^\dagger$ forward and $U D$ backward,
    keeping weak rows or columns scaled separately. Retain $U$ or
@@ -228,6 +230,14 @@ isometry using the polar factor of the corresponding **weighted** tensor
 $A_L\Lambda$ or $\Lambda A_R$. Map the new centre tensor back into the
 original bases and check its change. This guards against a numerically
 small projection that leads to a large change of state.
+
+On large bonds the Frobenius norm of accumulated roundoff can exceed the
+isometry tolerance. For a left Gram defect $E=I-A^\dagger A$ above tolerance
+but below $\sqrt{\epsilon_{\rm double}}$, try one polar iteration
+$A\gets A+AE/2$. The right update uses $E=I-BB^\dagger$ and
+$B\gets B+EB/2$. Accept a correction only when its Schmidt-weighted norm
+is within tolerance. Recompute the Gram and centre residuals on the final
+tensors.
 
 `GaugeResidual` is the larger boundary factor mismatch and `MixedResidual`
 combines all local defects and the shifted closure in quadrature.
