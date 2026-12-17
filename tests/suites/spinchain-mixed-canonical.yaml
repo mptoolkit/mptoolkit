@@ -1,0 +1,80 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+fixtures:
+  lat:
+    run: spinchain-u1 -o lat
+    outputs:
+      lattice: lat
+
+tests:
+  iapply_recovers_the_applied_state_after_a_sweep_limit:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o neel 0.5:-0.5
+        outputs:
+          input: neel
+      - run: mp-scale --log neel 1
+      # One sweep leaves the cell boundary open. Dropping that factor
+      # would give equal probabilities instead of weights 1 and 0.09.
+      - run: mp-iapply --max-sweeps 1 "lat:prod_unit(cells=2,I(1)+0.3*Sp(1)*Sm(2))" neel saved
+        outputs:
+          checkpoint: saved
+      - run: mp-iapply "lat:prod_unit(I(0))" saved recovered
+        outputs:
+          state: recovered
+    expect:
+      - info_text: {state: saved, contains: "Infinite wavefunction saved for recovery."}
+      - info_text: {state: saved, contains: "Canonicalization=WARNING: Uncanonicalized applied cell"}
+      - info_text: {state: recovered, contains: "Infinite wavefunction in the left canonical basis."}
+      - info_text: {state: recovered, contains: "Canonicalization=Mixed"}
+      - info_log_amplitude: {state: recovered, approx: 1.0, abs: 1e-12}
+      - check_ortho_left_abs: {state: recovered, approx: 0.0, abs: 1e-12}
+      - check_ortho_density_abs: {state: recovered, approx: 0.0, abs: 1e-12}
+      - expectation_real: {state: recovered, operator: "lat:Sz(0)", approx: 0.4174311926605505, abs: 1e-12}
+      - expectation_real: {state: recovered, operator: "lat:Sm(0)*Sp(1)", approx: 0.0, abs: 1e-12}
+      - expectation_real: {state: recovered, operator: "lat:Sp(1)*Sm(2)", approx: 0.2752293577981651, abs: 1e-12}
+
+  iapply_retains_a_tiny_schmidt_value_across_a_charged_cell_boundary:
+    use: lat
+    steps:
+      # Two up-up-down triples give a six-site cell with charge +1.
+      - run: mp-construct -l lat -o uud -r 2 0.5:0.5:-0.5
+        outputs:
+          input: uud
+      - run: mp-scale --log uud 1
+      - run: mp-iapply "lat:prod_unit(cells=3,2*(I(2)+1e-10*i*Sp(2)*Sm(3)))" uud tiny
+        outputs:
+          state: tiny
+    expect:
+      - check_ortho_left_abs: {state: tiny, approx: 0.0, abs: 1e-12}
+      - check_ortho_density_abs: {state: tiny, approx: 0.0, abs: 1e-12}
+      - check_ortho_fixed_point_abs: {state: tiny, approx: 0.0, abs: 1e-12}
+      # The pair across the cell boundary is proportional to |down,up> + i eps |up,down>.
+      # Its coherence is first order in eps, while the new density eigenvalue is 1e-20.
+      - expectation_imag:
+          state: tiny
+          operator: "lat:Sm(5)*Sp(6)"
+          approx: 1e-10
+          abs: 1e-14
+      # mp-iapply keeps the input log amplitude even for a nonunitary operator.
+      - info_log_amplitude: {state: tiny, approx: 1.0, abs: 1e-12}
+
+  iapply_accepts_explicit_mixed_and_legacy_algorithms:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o neel 0.5:-0.5
+        outputs:
+          input: neel
+      - run: mp-iapply --legacy-canonical "lat:prod_unit(I(0))" neel legacy
+        outputs:
+          old: legacy
+      - run: mp-iapply --mixed-canonical "lat:prod_unit(I(0))" legacy mixed
+        outputs:
+          state: mixed
+    expect:
+      - check_ortho_left_abs: {state: legacy, approx: 0.0, abs: 1e-12}
+      - check_ortho_left_abs: {state: mixed, approx: 0.0, abs: 1e-12}
+      - expectation_real: {state: mixed, operator: "lat:Sz(0)", approx: 0.5, abs: 1e-12}

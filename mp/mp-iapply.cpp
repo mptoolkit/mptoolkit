@@ -19,6 +19,7 @@
 // ENDHEADER
 
 #include "mp/copyright.h"
+#include "wavefunction/mixed_canonical.h"
 #include "wavefunction/mpwavefunction.h"
 #include "common/environment.h"
 #include "common/terminal.h"
@@ -31,6 +32,7 @@
 #include "lattice/unitcell-parser.h"
 #include "lattice/infinite-parser.h"
 #include "common/statistics.h"
+#include <utility>
 
 namespace prog_opt = boost::program_options;
 
@@ -45,12 +47,21 @@ int main(int argc, char** argv)
       std::string OutputFile;
       bool Force = false;
       bool AssumeOrthogonal = false;
+      bool MixedCanonical = false;
+      bool LegacyCanonical = false;
+      MixedCanonicalOptions Options;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
          ("help", "show this help message")
          ("assume-orthogonal", prog_opt::bool_switch(&AssumeOrthogonal),
           "skip the orthogonalization step")
+         ("mixed-canonical", prog_opt::bool_switch(&MixedCanonical),
+          "use mixed canonicalization (default for a simple dominant fixed point)")
+         ("legacy-canonical", prog_opt::bool_switch(&LegacyCanonical),
+          "use the previous density-matrix orthogonalization")
+         ("max-sweeps", prog_opt::value(&Options.MaxSweeps),
+          "limit mixed canonicalization sweeps per direction (default 512)")
          ("force,f", prog_opt::bool_switch(&Force),
           "allow overwriting the output file, if it already exists")
          ("verbose,v",  prog_opt_ext::accum_value(&Verbose),
@@ -84,14 +95,17 @@ int main(int argc, char** argv)
          std::cerr << desc << '\n';
          std::cerr << "This tool calculates the action of an operator on an iMPS.\n";
          std::cerr << "The operator must be of the ProductMPO form.\n";
-         std::cerr << "If the operator is unitary and the boundary of the unit cell is invariant,\n"
-                   << "that is, the operator is a ProductMPO with 1-dimensional boundaries\n"
-                   << "(use mp-show-operator to check), then the final wavefunction will already be\n"
-                   << "orthogonal already, and the orthonormalization step can be ommitted by using\n"
-                   << "the --assume-orthogonal option.\n";
+         std::cerr << "Mixed canonicalization assumes a simple dominant transfer fixed point.\n"
+                   << "Use --assume-orthogonal to skip the sweep if the operator is unitary\n"
+                   << "and has one-dimensional, invariant cell boundaries (see mp-show-operator).\n";
 
          return 1;
       }
+
+      if (int(AssumeOrthogonal) + int(MixedCanonical) + int(LegacyCanonical) > 1)
+         throw prog_opt::error("choose only one of --mixed-canonical, --legacy-canonical and --assume-orthogonal");
+      if (vm.count("max-sweeps") && (LegacyCanonical || AssumeOrthogonal || Options.MaxSweeps < 1))
+         throw prog_opt::error("--max-sweeps requires mixed canonicalization and a positive count");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -140,7 +154,44 @@ int main(int argc, char** argv)
 
       QuantumNumber QShift = delta_shift(Psi.qshift(), StringOp.qshift());
 
-      if (AssumeOrthogonal)
+      if (!LegacyCanonical && !AssumeOrthogonal)
+      {
+         if (StringOp.Basis2().size() == 1 && is_scalar(StringOp.Basis2()[0]) && PsiL.Basis2() == Psi.Basis2())
+            Options.RightBoundary = Psi.lambda_r();
+         MixedCanonicalResult Result;
+         try
+         {
+            Result = mixed_canonicalize(PsiL, QShift, Options);
+         }
+         catch (std::runtime_error const& e)
+         {
+            throw std::runtime_error(std::string(e.what()) + ". Use --legacy-canonical to try density-matrix orthogonalization.");
+         }
+         if (!Result.Converged)
+         {
+            std::string warning = Result.StoredInput
+               ? "Uncanonicalized applied cell. Reorthogonalize before using the bond weights."
+               : "Mixed canonicalization outside tolerance. Check with mp-check-ortho.";
+            PsiPtr.mutate()->AppendHistoryNote(warning);
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "WARNING: " + warning;
+         }
+         else if (PsiPtr->Attributes().count("Canonicalization"))
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "Mixed";
+         if (Verbose > 0 && !Result.StoredInput)
+            std::cout << "Mixed canonicalization used up to " << Result.Sweeps
+                      << " sweeps per direction, mixed transfer iterations " << Result.MixedIterations << '\n'
+                      << "Gauge residual " << Result.GaugeResidual
+                      << ", mixed residual " << Result.MixedResidual << '\n'
+                      << "Max isometry error " << Result.MaxIsometryError
+                      << ", max centre error " << Result.MaxCentreError
+                      << ", max discarded norm " << Result.MaxDiscardedNorm
+                      << ", max support error " << Result.MaxSupportError << '\n';
+         // Like Construct, normalize the applied state and retain the input cell amplitude.
+         Result.Left.normalize();
+         Result.Left.scale_log(Psi.log_amplitude());
+         PsiPtr.mutate()->Wavefunction() = std::move(Result.Left);
+      }
+      else if (AssumeOrthogonal)
       {
          RealDiagonalOperator Lambda = Psi.lambda_r();
          PsiPtr.mutate()->Wavefunction() = InfiniteWavefunctionLeft::ConstructFromOrthogonal(PsiL, QShift, Lambda, Psi.log_amplitude(), Verbose);
@@ -150,6 +201,8 @@ int main(int argc, char** argv)
          RealDiagonalOperator Lambda = Psi.lambda_r();
          MatrixOperator Rho = Lambda*Lambda;
          PsiPtr.mutate()->Wavefunction() = InfiniteWavefunctionLeft::Construct(PsiL, QShift, Rho, Psi.log_amplitude(), Verbose);
+         if (PsiPtr->Attributes().count("Canonicalization"))
+            PsiPtr.mutate()->Attributes()["Canonicalization"] = "Legacy";
       }
 
       PsiPtr.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));

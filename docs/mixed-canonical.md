@@ -1,0 +1,301 @@
+# Mixed canonicalization of an infinite MPS
+
+`mixed_canonicalize` takes a nonzero, possibly ungauged unit cell and returns
+both canonical forms with the same Schmidt bases. It is intended for states
+with a simple dominant transfer fixed point. In this implementation
+`mp-iapply` uses it by default. The general iMPS constructors and iDMRG
+still use the density-matrix algorithm.
+
+## Try it
+
+Run this in a scratch directory with the tools and models on the search path.
+
+```sh
+spinchain-u1 -o lat
+mp-construct -l lat -o uud -r 2 0.5:0.5:-0.5
+mp-iapply -v \
+    'lat:prod_unit(cells=3,I(2)+1e-10*i*Sp(2)*Sm(3))' uud tiny
+mp-check-ortho tiny
+mp-expectation tiny 'lat:Sm(5)*Sp(6)'
+```
+
+The boundary pair is proportional to
+$|\downarrow\uparrow\rangle+i\epsilon|\uparrow\downarrow\rangle$ with
+$\epsilon=10^{-10}$. The small probability is about $10^{-20}$, yet the
+coherence is $i\epsilon/(1+\epsilon^2)$. This is a direct check on the state
+that complements the orthogonality diagnostics. To reorthogonalize an existing
+state, apply `'lat:prod_unit(I(0))'` with the appropriate lattice.
+
+The CLI writes the left-canonical result and keeps the input log amplitude
+per extended cell. The C++ interface returns both forms and measures the
+log amplitude of the supplied tensors.
+
+```cpp
+#include "wavefunction/mixed_canonical.h"
+
+// psi is a LinearWavefunction and shift is the unit-cell QuantumNumber.
+MixedCanonicalOptions options;
+auto pair = mixed_canonicalize(psi, shift, options);
+auto const& left = pair.Left;
+auto const& right = pair.Right;
+```
+
+## Choosing an algorithm in mp-iapply
+
+* The default, also selected by `--mixed-canonical`, uses singular values of
+  the mixed centre. This can take many sweeps for a small transfer gap.
+  Use `--max-sweeps N` to set the trial budget per direction and for the
+  mixed iteration. The default is 512.
+* `--legacy-canonical` uses the density-matrix algorithm explicitly.
+  It can be faster. Computing $\lambda$ from a density eigenvalue
+  $\lambda^2$ limits the accuracy of small amplitudes.
+* `--assume-orthogonal` skips the solve. Use it only when the applied
+  operator preserves the isometries and boundary Schmidt values.
+
+When the operator has a single scalar right boundary and the virtual basis
+is unchanged, the mixed routine starts the right sweep with the stored
+Schmidt matrix. For a left-canonical input, the left factor is proportional
+to the identity and the right factor is $\Lambda$. After a local change the
+old $\Lambda$ can still give a useful first iterate. Even a nearly closed
+factor is refined, since a small residual can hide a poorly resolved weak
+direction. For an identity acting on two orthogonal product branches,
+starting from $\Lambda$ can preserve their relative weights.
+
+An all-zero seed contributes no information, so the solver restarts
+with a normalized identity. If the supplied factor has full support, it can continue from
+its first image. The independently computed left growth rate checks that the
+two iterations agree. If the seed is annihilated, fails to close with
+deficient support or converges to a different growth rate, the solver
+retries with a normalized identity within the same sweep budget.
+This does not specify a general rule for choosing a state from a degenerate
+dominant subspace.
+
+### Closing the cell in the density-matrix algorithm
+
+The left sweep in `InfiniteWavefunctionLeft::Construct` and
+`ConstructPreserveAmplitude` can discard columns in the final SVD.
+Write the retained part of the reshaped tensor as $U D V^\dagger$.
+When $V^\dagger$ has fewer rows than columns, using $U V^\dagger$
+as the final isometry gives a Gram matrix $V V^\dagger$, a projector
+on the old bond. Discarding $k$ ordinary dimensions gives a Frobenius
+error $\sqrt{k}$ even if the density has zero weight there.
+
+The constructors now keep $U$ at the last site, carry
+$\Delta_Q(V^\dagger)$ around to the first site, and transform a compatible
+right density guess to $V^\dagger\rho V$. This places the same contraction
+on the reduced boundary. If the first site loses isometry, the sweep runs
+again on the smaller cell. The standalone `left_orthogonalize` function
+continues to preserve the original boundary bases.
+
+This correction avoids adding zero columns back. It cannot recover a
+small amplitude already discarded during the sweep. For an older file, use
+an identity application as above and write the result to a new file.
+
+## Why the centre is enough
+
+For sites $j=1,\ldots,p$, write the original matrices as $M_j^s$. Seek
+column isometries $A_j^s$ and row isometries $B_j^s$ obeying
+
+$$
+\sum_s A_j^{s\dagger} A_j^s = I,\qquad
+\sum_s B_j^s B_j^{s\dagger}=I,\qquad
+A_j^s C_j = C_{j-1} B_j^s .
+$$
+
+Multiplying the last identity by $A_j^{s\dagger}$ and summing gives the
+mixed transfer equation
+
+$$
+C_j = \mathcal T_j(C_{j-1})
+    = \sum_s A_j^{s\dagger} C_{j-1} B_j^s,\qquad
+C_0=\Delta_Q(C_p).
+$$
+
+Here $\Delta_Q$ is the toolkit's `delta_shift` from the right boundary
+back to the left. The bra is left canonical and the ket is right canonical.
+In independent virtual bases the eigenmatrix is a general matrix $C$.
+Its **singular values** are the Schmidt values. In common Schmidt bases the
+eigenmatrix itself is $\Lambda$. A density fixed point would instead have
+eigenvalues $\lambda_i^2$, so an absolute error in that fixed point can
+obscure small but observable amplitudes.
+
+There is a useful converse. Stack $C_{j-1} B_j^s$ vertically over $s$.
+The map onto the columns of the stacked $A_j$ is an orthogonal projection.
+For $C_j=\mathcal T_j(C_{j-1})$, Pythagoras gives
+
+$$
+\sum_s \|C_{j-1}B_j^s-A_j^s C_j\|_F^2
+= \|C_{j-1}\|_F^2-\|C_j\|_F^2.
+$$
+
+In exact arithmetic the right side telescopes to zero over a closed cell.
+In floating point, a cell closure error of order $\delta$ could still hide a
+local error of order $\sqrt{\delta}$. The implementation evaluates each
+difference on the left directly.
+
+## Obtaining both isometries from the input
+
+1. Sweep from the left and from the right. Start with a normalized identity
+   when no estimate is available. Factor the reshaped site tensors as
+
+   $$
+   L_{j-1} M_j^s = a_j A_j^s L_j,\qquad
+   M_j^s R_j = b_j R_{j-1} B_j^s .
+   $$
+
+   On an interior cut of a trial sweep, use thin QR going forward and
+   LQ going backward. Pass only the triangular factor, leaving $Q$
+   unconstructed. If $X=Q R$ then $X^\dagger X=R^\dagger R$, so the
+   next site sees the same incoming metric as with an SVD. The reverse
+   identity is $X X^\dagger=L L^\dagger$ for $X=LQ$. Neither Gram matrix
+   is formed. The positive scalars $a_j,b_j$ normalize the factors in the
+   Frobenius norm with the symmetry degrees included.
+
+2. At the last cut of each trial sweep, a one-sided SVD gives the positive
+   factors $V D V^\dagger$ going forward and $U D U^\dagger$ going backward.
+   Transport them by $\Delta_Q$ and $\Delta_{Q^\dagger}$,
+   then repeat until the factors close in the input bases. Check that
+   $\sum_j\log a_j$ and $\sum_j\log b_j$ agree. Their mean gives the
+   log amplitude per cell.
+
+   These are iterations on **factors**. In exact arithmetic their Gram
+   matrices would follow normalized transfer power iterations. The code
+   never forms these density matrices. It uses short Anderson extrapolation
+   with a fallback to a plain sweep. Redirect large backward extrapolations
+   along the ordinary sweep direction to reduce the risk of selecting a
+   subdominant block. When two growth rates nearly coincide, consecutive
+   changes in the factor can agree to roundoff. If the displacement itself
+   remains measurable, try a bounded step in its direction and keep it only
+   if the residual improves. In a slow iteration after the basis change,
+   cap the amplification of very small residuals to avoid magnifying
+   roundoff without limit. Near convergence, try a scalar extrapolation along
+   the last change to reduce the residual further. For a poorly
+   conditioned boundary factor $X=U d U^\dagger$, rotate both ends of the
+   cell by the same unitary with the appropriate charge shift. In the new
+   basis the initial estimate is $U^\dagger X U=d$. Take $d$ directly
+   from the decomposition to avoid cancellation. It approximates a gauge
+   factor. Its entries are Schmidt values only in a compatible canonical
+   gauge. If progress stalls away from closure, restart once from the
+   identity so slow directions can become visible again.
+
+   The final refinement runs once in the chosen basis. If the boundary
+   needs a rotation, this saves refining the preliminary estimate twice.
+   Finally, repeat a single sweep in each direction with full thin SVDs.
+   For $U D V^\dagger$, pass $D V^\dagger$ forward and $U D$ backward,
+   keeping weak rows or columns scaled separately. Retain $U$ or
+   $V^\dagger$ as the interior isometry and $U V^\dagger$ at the boundary.
+   Check closure again with the reconstructed tensors.
+
+3. The two factorizations imply
+   $a_j A_j^s L_j R_j=b_j L_{j-1} R_{j-1} B_j^s$.
+   Taking norms gives $a_j\|L_jR_j\|_F=b_j\|L_{j-1}R_{j-1}\|_F$.
+   Thus the normalized product of the two factors already solves the
+   intertwining relation at convergence. Seed the mixed transfer with
+   $C_0\propto L_0\Delta_Q(R_p)$. Often a single pass suffices. If needed,
+   replace $C_0$ by the normalized sum of $C_0$ and $\Delta_Q(C_p)$
+   and repeat. Check both the local differences and the shifted closure.
+
+4. Factor $C_j=U_j\Lambda_j V_j^\dagger$ on every distinct cut. Reuse
+   the shifted boundary decomposition at cut zero, including in a
+   degenerate subspace. Rotate the two tensors into common Schmidt bases,
+
+   $$
+   A_{L,j}^s = U_{j-1}^\dagger A_j^s U_j,\qquad
+   A_{R,j}^s = V_{j-1}^\dagger B_j^s V_j .
+   $$
+
+   The result satisfies $A_{L,j}^s\Lambda_j=\Lambda_{j-1}A_{R,j}^s$.
+   This uses only changes of basis on the retained support. Even a
+   pseudoinverse of $\Lambda$ is unnecessary.
+
+## Numerical support and diagnostics
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `Tolerance` | $10^{-13}$ | Absolute residual budget for normalized tensors and discarded norm |
+| `RankTolerance` | $8\epsilon_{\rm double}$ | Retain normalized singular values strictly above this amplitude |
+| `MaxSweeps` | 512 | Trial sweep budget per direction, also used separately for the mixed iteration. Final reconstruction is separate |
+| `History` | 5 | Extrapolation history length. Zero disables extrapolation |
+| `RightBoundary` | unset | Initial right Schmidt matrix in the input basis |
+
+A $10^{-14}$ amplitude can survive a $10^{-13}$ convergence tolerance.
+Setting `RankTolerance` to zero retains every positive computed singular
+value. An exact zero is always removed. The discarded norm on each cut is
+
+$$
+\left(\sum_{q,k\ {\rm discarded}} \deg(q)\,\lambda_{qk}^2\right)^{1/2}.
+$$
+
+If the support changes, renormalize the retained spectrum. Restore each
+isometry using the polar factor of the corresponding **weighted** tensor
+$A_L\Lambda$ or $\Lambda A_R$. Map the new centre tensor back into the
+original bases and check its change. This guards against a numerically
+small projection that leads to a large change of state.
+
+On large bonds the Frobenius norm of accumulated roundoff can exceed the
+isometry tolerance. For a left Gram defect $E=I-A^\dagger A$ above tolerance
+but below $\sqrt{\epsilon_{\rm double}}$, try one polar iteration
+$A\gets A+AE/2$. The right update uses $E=I-BB^\dagger$ and
+$B\gets B+EB/2$. Accept a correction only when its Schmidt-weighted norm
+is within tolerance. Recompute the Gram and centre residuals on the final
+tensors.
+
+`GaugeResidual` is the larger boundary factor mismatch and `MixedResidual`
+combines all local defects and the shifted closure in quadrature.
+`MaxDiscardedNorm` and `MaxSupportError` track support reduction.
+`MaxIsometryError` and `MaxCentreError` check both Gram identities and
+the local intertwining relation on the returned tensors.
+
+## Recovering an unconverged state
+
+If a finite result misses the tolerance, the solver warns on standard error
+and returns `Converged == false`. The command writes the wavefunction and records
+the warning in its history and the `Canonicalization` attribute shown by
+`mp-info`. Its heading identifies a file saved for recovery. Detailed reports
+such as `mp-info --entropy` also print the warning on standard error.
+A successful exit means the file was written. Check the reported
+residuals before relying on its canonical form.
+
+* If the gauges close but the mixed or final residuals are too large, the
+  output contains the approximate canonical tensors.
+* If the gauges fail to close, the two growth rates disagree, or the
+  support projection would change the state beyond tolerance, closing
+  the cell could change its physical amplitudes. In this case
+  `StoredInput == true`. Both orientations contain the original tensors
+  supplied to the solver, with normalized identity matrices as provisional
+  bond weights. For `mp-iapply` these tensors already include the operator.
+  Reorthogonalize before measuring observables or truncating.
+
+For example, apply the identity to the saved cell with a larger sweep budget
+and check the resulting file.
+
+```sh
+mp-iapply --max-sweeps 1024 'lat:prod_unit(I(0))' saved recovered
+mp-check-ortho recovered
+```
+
+An excessive rank cutoff also preserves the applied cell, even if it
+would discard every Schmidt value. Retry with a lower `RankTolerance`.
+Invalid input, a zero wavefunction and nonfinite results still raise exceptions.
+
+## Limits
+
+* The factor sweeps retain the convergence dependence on the transfer gap.
+  A small residual alone does not bound the error in a Schmidt value or
+  guarantee relative accuracy in a very weak direction.
+* Dense gauge rotations and roundoff can turn a mathematical zero into a
+  small positive singular value. The support threshold is a numerical
+  choice. Test sensitivity to it when the rank itself matters.
+* A degenerate dominant eigenspace needs a prescription for its boundary
+  state. This routine neither determines that prescription nor certifies
+  dominance. Sectors with smaller growth rates can disappear in the
+  thermodynamic limit, changing finite-ring amplitudes for such inputs.
+
+The [C++ regressions](../tests/helpers/test-mixed-canonical.cpp) cover
+known spectra, stale boundaries, nonunitary gauges, extreme scales,
+finite-ring amplitudes and rejection paths. The
+[symmetry tests](../tests/helpers/mixed-canonical-symmetry.cpp) cover
+a shifted U(1) cell, SU(2) multiplets and the trial factorizations
+on irregular bases. The
+[CLI regression](../tests/suites/spinchain-mixed-canonical.yaml) checks
+the boundary coherence and the stored amplitude.

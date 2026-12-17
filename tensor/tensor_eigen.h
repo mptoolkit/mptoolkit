@@ -89,6 +89,19 @@ SingularValueDecomposition(IrredTensor<LinearAlgebra::Matrix<std::complex<double
                            IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
                                        VectorBasis, VectorBasis>& Vh);
 
+// Thin SVD with only the left or only the right singular vectors.
+void
+SingularValueDecompositionLeft(
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> const& m,
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>& U,
+   IrredTensor<LinearAlgebra::DiagonalMatrix<double>, VectorBasis, VectorBasis, DiagonalStructure>& D);
+
+void
+SingularValueDecompositionRight(
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> const& m,
+   IrredTensor<LinearAlgebra::DiagonalMatrix<double>, VectorBasis, VectorBasis, DiagonalStructure>& D,
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>& Vh);
+
 // Version that keeps all of the zero singular values
 void
 SingularValueDecompositionFull(IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
@@ -161,6 +174,10 @@ std::pair<IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, 
          IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>>
 QR_Factorize(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> A);
 
+// Same R as QR_Factorize(A).second, without constructing Q.
+IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>
+QR_FactorizeR(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> A);
+
 // LQ factorization of a scalar operator, result is a pair of L, Q, where Q is rectangular, and L is lower-triangular.
 // We require that the number of columns of A >= number of rows, in each sector.
 // The Full version returns L as an m x n matrix, and Q as n x n.
@@ -175,6 +192,10 @@ LQ_FactorizeFull(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vector
 std::pair<IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>,
          IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>>
 LQ_Factorize(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> A);
+
+// Same L as LQ_Factorize(A).first, without constructing Q.
+IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>
+LQ_FactorizeL(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> A);
 
 // inverts a diagonal operator, with a given cutoff of singular values
 IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>

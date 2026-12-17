@@ -484,6 +484,10 @@ QR_FactorizeThin(Matrix<std::complex<double>> M);
 std::pair<Matrix<double>, Matrix<double>>
 QR_FactorizeThin(Matrix<double> M);
 
+// Just the min(m,n) x n factor of the thin QR, without constructing Q.
+Matrix<std::complex<double>>
+QR_FactorizeR(Matrix<std::complex<double>> M);
+
 //
 // LQ_FactorizeFull
 //
@@ -519,6 +523,10 @@ LQ_FactorizeThin(Matrix<std::complex<double>> M);
 
 std::pair<Matrix<double>, Matrix<double>>
 LQ_FactorizeThin(Matrix<double> M);
+
+// Just the m x min(m,n) factor of the thin LQ, without constructing Q.
+Matrix<std::complex<double>>
+LQ_FactorizeL(Matrix<std::complex<double>> M);
 
 //
 // OrthogonalizeRowsAgainst
