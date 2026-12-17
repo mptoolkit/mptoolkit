@@ -188,10 +188,14 @@ InfiniteWavefunctionLeft::ConstructFromOrthogonal(LinearWavefunction Psi, Quantu
    return Result;
 }
 
+static double
+orthogonalize_for_construction(LinearWavefunction& Psi, QuantumNumber const& QShift,
+                               MatrixOperator& GuessRho, int Verbose);
+
 InfiniteWavefunctionLeft
 InfiniteWavefunctionLeft::Construct(LinearWavefunction Psi, QuantumNumbers::QuantumNumber const& QShift, MatrixOperator GuessRho, double LogAmplitude, int Verbose)
 {
-   left_orthogonalize(Psi, QShift, ArnoldiTol, Verbose);
+   orthogonalize_for_construction(Psi, QShift, GuessRho, Verbose);
    auto Lambda = gauge_fix_left_orthogonal(Psi, QShift, GuessRho, ArnoldiTol, Verbose-1);
    return ConstructFromOrthogonal(Psi, QShift, Lambda, LogAmplitude, Verbose);
 }
@@ -210,7 +214,7 @@ InfiniteWavefunctionLeft::ConstructPreserveAmplitude(LinearWavefunction Psi, Qua
 {
    CHECK_EQUAL(GuessRho.Basis1(), Psi.Basis2());
    CHECK_EQUAL(GuessRho.Basis2(), Psi.Basis2());
-   LogAmplitude += left_orthogonalize(Psi, QShift, ArnoldiTol, Verbose);
+   LogAmplitude += orthogonalize_for_construction(Psi, QShift, GuessRho, Verbose);
    auto Lambda = gauge_fix_left_orthogonal(Psi, QShift, GuessRho, ArnoldiTol, Verbose-1);
    return ConstructFromOrthogonal(Psi, QShift, Lambda, LogAmplitude, Verbose);
 }
@@ -363,8 +367,9 @@ GetPrincipalTransferEigenvectorLeftDegen(LinearWavefunction& Psi, QuantumNumbers
 }
 #endif
 
-// This is a helper function that does the hard work of left_orthogonalize.
-double
+// Leave the last right singular vectors separate until we know whether
+// the caller needs to keep the original unit-cell boundary basis.
+static std::pair<double, MatrixOperator>
 left_orthogonalize_from_evector(LinearWavefunction& Psi, QuantumNumbers::QuantumNumber const& QShift, std::complex<double> EVal, MatrixOperator X, int Verbose = 0)
 {
 
@@ -403,10 +408,6 @@ left_orthogonalize_from_evector(LinearWavefunction& Psi, QuantumNumbers::Quantum
       std::tie(D, U) = TruncateBasis2(A);
       X = D*U;
    }
-   // Incorporate the final unitaries.  This ensures that the final basis doesn't change.
-   //Psi.set_front(herm(U0) * Psi.get_front()); // This would be the alternative; incorporate the unitary into the front instead
-   Psi.set_back(Psi.get_back() * U);
-
    // Verify that the final eigenvector matrices are similar.  We need to scale by the eigenvalue.
    // Note that we compare D^2 here, since this is the relevant scale with respect to the numerical precision.
    MatrixOperator Dr = herm(U) * ((D*D) * U);
@@ -426,11 +427,11 @@ left_orthogonalize_from_evector(LinearWavefunction& Psi, QuantumNumbers::Quantum
    }
 
    // scale by 0.5 here to give the scaling for the A-matrices, since the overlap gives |amplitude|^2
-   return 0.5*std::log(std::abs(EVal));
+   return {0.5*std::log(std::abs(EVal)), U};
 }
 
-double
-left_orthogonalize(LinearWavefunction& Psi, QuantumNumbers::QuantumNumber const& QShift, double tol, int Verbose)
+static std::pair<double, MatrixOperator>
+left_sweep(LinearWavefunction& Psi, QuantumNumbers::QuantumNumber const& QShift, double tol, int Verbose)
 {
    // Strategy:
    // 1. Calculate the two largest left transfer matrix eigenvalues.
@@ -507,6 +508,50 @@ left_orthogonalize(LinearWavefunction& Psi, QuantumNumbers::QuantumNumber const&
    }
 
    return left_orthogonalize_from_evector(Psi, QShift, EVal, X, Verbose);
+}
+
+double
+left_orthogonalize(LinearWavefunction& Psi, QuantumNumber const& QShift, double tol, int Verbose)
+{
+   auto [LogAmplitude, Vh] = left_sweep(Psi, QShift, tol, Verbose);
+   Psi.set_back(Psi.get_back() * Vh);
+   return LogAmplitude;
+}
+
+static double
+orthogonalize_for_construction(LinearWavefunction& Psi, QuantumNumber const& QShift,
+                               MatrixOperator& GuessRho, int Verbose)
+{
+   double LogAmplitude = 0;
+   for (;;)
+   {
+      auto [Scale, Vh] = left_sweep(Psi, QShift, ArnoldiTol, Verbose);
+      LogAmplitude += Scale;
+      if (Vh.Basis1().total_dimension() == Vh.Basis2().total_dimension())
+      {
+         Psi.set_back(Psi.get_back() * Vh);
+         return LogAmplitude;
+      }
+
+      // TruncateBasis2 removed columns at the last cut. Multiplying Vh
+      // back into the last isometry would give the projector Vh^dagger Vh
+      // as its Gram matrix. Close the cell on the retained space instead.
+      Psi.set_front(delta_shift(Vh, QShift) * Psi.get_front());
+      if (GuessRho.Basis1() == Vh.Basis2() && GuessRho.Basis2() == Vh.Basis2())
+      {
+         GuessRho = (Vh * GuessRho) * herm(Vh);
+         if (norm_frob(GuessRho) == 0)
+            GuessRho = MatrixOperator::make_identity(Vh.Basis1());
+      }
+
+      // If the removed directions also supported columns on the next
+      // cut, sweep again. Each such pass strictly reduces the boundary.
+      auto const A = Psi.get_front();
+      auto const I = MatrixOperator::make_identity(A.Basis1());
+      auto const J = MatrixOperator::make_identity(A.Basis2());
+      if (norm_frob(operator_prod(herm(A), I, A) - J) <= 1E-12)
+         return LogAmplitude;
+   }
 }
 
 #if 0

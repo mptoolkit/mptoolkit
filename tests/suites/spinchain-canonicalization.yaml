@@ -82,6 +82,13 @@ fixtures:
     outputs:
       state: psi_right
 
+  infinite_j1j2:
+    from: lat
+    # The final SVD can discard a zero-weight charge sector at the cell boundary.
+    run: mp-idmrg-s3e -a -b -u 2 -q 0 -w psi -H lat:H_J1+0.2*H_J2 -m 12x30 --seed 1
+    outputs:
+      state: psi
+
   infinite_gapped_roundtrip:
     from: infinite_gapped_right
     run: mp-left-canonicalize psi_right psi_left
@@ -114,6 +121,13 @@ tests:
       - check_ortho_fixed_point_abs:
           approx: 0.0
           abs: 1e-10
+
+  idmrg_closes_a_rank_deficient_cell_without_zero_columns:
+    use: infinite_j1j2
+    expect:
+      - check_ortho_left_abs: {approx: 0.0, abs: 1e-11}
+      - check_ortho_density_abs: {approx: 0.0, abs: 1e-11}
+      - check_ortho_fixed_point_abs: {approx: 0.0, abs: 1e-11}
 
   recanonicalized_state_has_small_canonical_residuals:
     use: infinite_gapped_roundtrip
