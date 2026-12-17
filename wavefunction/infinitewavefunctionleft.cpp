@@ -1121,10 +1121,11 @@ InfiniteWavefunctionLeft repeat(InfiniteWavefunctionLeft const& Psi, int Count)
    // we need to handle the delta shift
    InfiniteWavefunctionLeft Result;
    bool First = true;
-   for ( ; Count > 1; --Count)
+   // Keep Count for the log amplitude of the complete repeated cell.
+   for (int Remaining = Count; Remaining > 1; --Remaining)
    {
       QuantumNumber q(Psi.GetSymmetryList());
-      for (int i = 1; i < Count; ++i)
+      for (int i = 1; i < Remaining; ++i)
          q = delta_shift(q, Psi.qshift());
 
       for (InfiniteWavefunctionLeft::const_mps_iterator I = Psi.begin(); I != Psi.end(); ++I)
