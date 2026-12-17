@@ -77,6 +77,8 @@ inline LatticeSite MakeSite(LatticeSite const& Electron, half_int Spin,
       for (unsigned i = 0; i < Order.size(); ++i)
          for (unsigned j = 0; j < Order.size(); ++j)
          {
+            if (!is_transform_target(Basis.qn(j), Op.TransformsAs(), Basis.qn(i)))
+               continue;
             std::complex<double> Value = Op(Order[i], Order[j]);
             if (Value != 0.0)
                Result(i,j) = Value;
