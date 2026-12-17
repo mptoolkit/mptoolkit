@@ -207,7 +207,7 @@ tools = mp-idmrg-s3e mp-idmrg-3s mp-ioverlap mp-check-ortho \
         mp-ispectrum mp-lattice-info mp-show-operator mp-aux-matrix mp-aux-algebra mp-iapply mp-attr \
         mp-idivide mp-ies mp-ies-cross mp-irepeat mp-norm mp-allcorrelation \
         mp-irotate mp-icorrelation mp-itebd mp-coarsegrain mp-finegrain mp-dmrg mp-dmrg-3s mp-dmrg-2site mp-random \
-        mp-expectation mp-overlap mp-scale mp-matrix mp-tebd mp-apply mp-normalize \
+        mp-expectation mp-overlap mp-trace-distance mp-scale mp-matrix mp-tebd mp-apply mp-normalize \
         mp-tdvp mp-itdvp mp-iexpectation-cross mp-imoments-cross mp-right-canonicalize mp-left-canonicalize \
         mp-construct mp-change-lattice mp-finite-create \
         mp-ibc-create mp-ibc-tdvp mp-ibc-apply mp-ibc-overlap mp-ibc-correlation \
@@ -307,7 +307,7 @@ clean :
 	rm -f *.o
 	rm -f *.d
 	rm -f $(alltests)
-	rm -f test-check-ortho-fixtures test-kondo
+	rm -f test-check-ortho-fixtures test-kondo test-trace-distance
 	rm -f $(tools)
 	rm -f $(all-models)
 
@@ -315,7 +315,7 @@ mrproper :
 	rm -f *.o
 	rm -f *.d
 	rm -f $(alltests)
-	rm -f test-check-ortho-fixtures test-kondo
+	rm -f test-check-ortho-fixtures test-kondo test-trace-distance
 	rm -f $(tools)
 	rm -f $(all-models)
 	rm -f -- $(patsubst %,%/*~, $(subst :, ,$(VPATH)))
@@ -343,7 +343,7 @@ test_tensor : $(tensor_tests)
 testla : $(linearalgebra_tests)
 	$(SRCDIR)/generate-testreport.sh $(linearalgebra_tests:%=./%)
 
-$(tools) test-check-ortho-fixtures test-kondo : $(commonobj) $(quantumnumbersobj) $(pstreamobj) $(pheapobj) \
+$(tools) test-check-ortho-fixtures test-kondo test-trace-distance : $(commonobj) $(quantumnumbersobj) $(pstreamobj) $(pheapobj) \
            $(dmrgobj) $(mpobj) $(exponentialobj) $(linearalgebraobj) $(parserobj)
 
 $(experimental-tools) : $(commonobj) $(quantumnumbersobj) $(pstreamobj) $(pheapobj) \
@@ -546,6 +546,9 @@ mp-dmrg : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o 
 mp-dmrg-3s : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o eigensolver.o packunpack.o
 mp-dmrg-2site : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o eigensolver.o packunpack.o
 mp-overlap : finitewavefunctionleft.o
+mp-check-ortho mp-trace-distance test-trace-distance : canonical_residuals.o
+mp-trace-distance test-trace-distance : trace_distance.o trace_distance_finite.o
+test-trace-distance : trace-distance-finite.o
 mp-scale : finitewavefunctionleft.o number-parser.o
 mp-iexpectation-cross : infinitewavefunctionleft.o
 mp-idivide :

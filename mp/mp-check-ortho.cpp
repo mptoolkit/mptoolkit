@@ -19,37 +19,16 @@
 
 #include "wavefunction/mpwavefunction.h"
 #include "wavefunction/infinitewavefunctionleft.h"
+#include "wavefunction/canonical_residuals.h"
 #include "common/environment.h"
 #include "common/prog_options.h"
 #include "common/terminal.h"
 #include "interface/inittemp.h"
 #include "mp/copyright.h"
 #include <boost/program_options.hpp>
-#include <algorithm>
-#include <cmath>
 #include <iostream>
-#include <limits>
-#include <stdexcept>
 
 namespace prog_opt = boost::program_options;
-
-struct Residual
-{
-   double Abs = 0.0;
-   double Rel = 0.0;
-};
-
-Residual
-residual(MatrixOperator const& X, MatrixOperator const& Ref)
-{
-   double const RefNorm = norm_frob(Ref);
-   double const Abs = norm_frob(X - Ref);
-   if (!std::isfinite(RefNorm) || !std::isfinite(Abs))
-      throw std::runtime_error("non-finite orthogonality residual");
-   double const Rel = RefNorm != 0.0 ? Abs / RefNorm
-      : (Abs == 0.0 ? 0.0 : std::numeric_limits<double>::infinity());
-   return {Abs, Rel};
-}
 
 int main(int argc, char** argv)
 {
@@ -111,68 +90,36 @@ int main(int argc, char** argv)
       }
 
       InfiniteWavefunctionLeft Psi = PsiPtr->get<InfiniteWavefunctionLeft>();
-      if (Psi.empty())
-         throw std::runtime_error("empty wavefunction");
-      if (Verbose > 1)
+      if (Verbose > 1 && !Psi.empty())
          Psi.check_structure();
 
-      // This exposes the stored tensors and lambda, without reorthogonalizing.
-      LinearWavefunction PsiLinear;
-      RealDiagonalOperator Lambda;
-      std::tie(PsiLinear, Lambda) = get_left_canonical(Psi);
-
-      double MaxLocalAbs = 0.0;
-      double MaxLocalRel = 0.0;
-      int Site = 0;
-      for (auto I = PsiLinear.begin(); I != PsiLinear.end(); ++I, ++Site)
+      auto const R = canonical_residuals(Psi);
+      if (Verbose > 0)
       {
-         MatrixOperator Input = MatrixOperator::make_identity(I->Basis1());
-         MatrixOperator Output = operator_prod(herm(*I), Input, *I);
-         MatrixOperator Ident = MatrixOperator::make_identity(I->Basis2());
-         Residual R = residual(Output, Ident);
-         MaxLocalAbs = std::max(MaxLocalAbs, R.Abs);
-         MaxLocalRel = std::max(MaxLocalRel, R.Rel);
-         if (Verbose > 0)
+         for (int i = 0; i < Psi.size(); ++i)
          {
-            std::cout << "site " << Site
-                      << " left_orthogonality_abs " << R.Abs
-                      << " left_orthogonality_rel " << R.Rel << '\n';
+            auto const& Site = R.LeftOrthogonality[i];
+            std::cout << "site " << i
+                      << " left_orthogonality_abs " << Site.Abs
+                      << " left_orthogonality_rel " << Site.Rel << '\n';
+         }
+         for (int i = Psi.size() - 1; i >= 0; --i)
+         {
+            auto const& Bond = R.StoredDensity[i];
+            std::cout << "bond " << i
+                      << " right_density_abs " << Bond.Abs
+                      << " right_density_rel " << Bond.Rel << '\n';
          }
       }
-
-      double MaxBondDensityAbs = 0.0;
-      double MaxBondDensityRel = 0.0;
-      MatrixOperator Rho = Lambda * Lambda;
-      MatrixOperator BondRho = Rho;
-      int Bond = Psi.size();
-      auto I = PsiLinear.end();
-      while (I != PsiLinear.begin())
-      {
-         --I;
-         --Bond;
-         BondRho = operator_prod(*I, BondRho, herm(*I));
-         MatrixOperator StoredRho = Psi.lambda(Bond) * Psi.lambda(Bond);
-         Residual R = residual(BondRho, StoredRho);
-         MaxBondDensityAbs = std::max(MaxBondDensityAbs, R.Abs);
-         MaxBondDensityRel = std::max(MaxBondDensityRel, R.Rel);
-         if (Verbose > 0)
-         {
-            std::cout << "bond " << Bond
-                      << " right_density_abs " << R.Abs
-                      << " right_density_rel " << R.Rel << '\n';
-         }
-      }
-
-      MatrixOperator RhoOut = delta_shift(BondRho, adjoint(Psi.qshift()));
-      Residual Right = residual(RhoOut, Rho);
 
       if (!Quiet)
-      {
          std::cout << "#quantity #abs #rel\n";
-      }
-      std::cout << "max_left_orthogonality " << MaxLocalAbs << ' ' << MaxLocalRel << '\n';
-      std::cout << "max_stored_density_bond " << MaxBondDensityAbs << ' ' << MaxBondDensityRel << '\n';
-      std::cout << "right_density_fixed_point " << Right.Abs << ' ' << Right.Rel << '\n';
+      std::cout << "max_left_orthogonality " << R.MaxLeftOrthogonality.Abs << ' '
+                << R.MaxLeftOrthogonality.Rel << '\n';
+      std::cout << "max_stored_density_bond " << R.MaxStoredDensity.Abs << ' '
+                << R.MaxStoredDensity.Rel << '\n';
+      std::cout << "right_density_fixed_point " << R.RightDensityFixedPoint.Abs << ' '
+                << R.RightDensityFixedPoint.Rel << '\n';
 
       pheap::Shutdown();
    }

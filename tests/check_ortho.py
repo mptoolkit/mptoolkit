@@ -95,10 +95,14 @@ class CheckOrtho(unittest.TestCase):
         self.assertIn("only InfiniteWavefunctionLeft", result.stderr)
 
     def test_verbose_output(self):
-        result = self.run_checker("canonical", "-vv")
-        for prefix in ("site 0 ", "site 1 ", "bond 0 ", "bond 1 ", "#quantity #abs #rel"):
-            self.assertTrue(any(line.startswith(prefix) for line in result.stdout.splitlines()),
-                            result.stdout)
+        lines = self.run_checker("stored-density-error", "-vv").stdout.splitlines()
+        self.assertEqual([line.split()[:2] for line in lines[:4]],
+                         [["site", "0"], ["site", "1"], ["bond", "1"], ["bond", "0"]])
+        self.assertEqual(lines[4], "#quantity #abs #rel")
+        # Only the interior bond has an incorrect stored Schmidt spectrum.
+        self.close(float(lines[2].split()[3]), 3 / math.sqrt(2))
+        self.close(float(lines[2].split()[5]), 0.75)
+        self.close(float(lines[3].split()[3]), 0)
 
 
 if __name__ == "__main__":
