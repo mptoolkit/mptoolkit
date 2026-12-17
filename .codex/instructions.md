@@ -27,7 +27,7 @@ If there is a conflict, follow:
 - Use explicit user instructions or the local override file to choose the build
   directory. If neither names one, create a task-specific build directory
   outside the source tree.
-- Do not run `configure`, `make`, or integration tests from the source root.
+- Run CMake, CTest, and integration tests outside the source root.
 - Run focused integration tests after behavior changes unless explicitly told not
   to.
 
@@ -35,8 +35,8 @@ If there is a conflict, follow:
 
 - Keep changes focused and minimal.
 - Do not touch unrelated code or local scratch files.
-- Keep C++17, C++20, CMake, EXPOKIT, Boost, and uni20 migration work separated
-  unless the user explicitly asks to combine them.
+- Keep CMake changes and C++17, C++20, EXPOKIT, Boost, and uni20 migration
+  work separate unless the user explicitly asks to combine them.
 
 ## GitHub Notes
 

@@ -133,7 +133,7 @@ typedef std::int64_t int64;
 typedef std::uint64_t uint64;
 
 #if !defined(SIZEOF_FLOAT) || !defined(SIZEOF_DOUBLE) || !defined(SIZEOF_INT) || !defined(SIZEOF_LONG)
-#error "SIZEOF_XXX macros are not defined in config.h, problem with configure script?"
+#error "Missing type sizes in config.h. Check the CMake configuration."
 #endif
 
 #if SIZEOF_FLOAT != 4

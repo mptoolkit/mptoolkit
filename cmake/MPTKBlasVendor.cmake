@@ -1,9 +1,7 @@
 #[[
 Detect and normalize the BLAS vendor after find_package(BLAS).
 
-The Autoconf build currently distinguishes MKL, OpenBLAS, and generic BLAS.
-Keep the CMake bootstrap aligned with that public surface while making the
-library-name matching less brittle than a whole-path substring search.
+Report MKL, OpenBLAS, or generic BLAS based on the library names.
 ]]
 
 function(_mptk_map_blas_vendor_name input_value output_var)

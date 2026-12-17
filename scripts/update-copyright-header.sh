@@ -122,7 +122,7 @@ function get_original_header {
    *.h | *.cpp | *.cc)
       local end_pattern="\/\/ ENDHEADER"
       ;;
-   *.sh | Makefile.in)
+   *.sh)
       local end_pattern="# ENDHEADER"
       ;;
    *.py)
@@ -195,7 +195,7 @@ function get_header {
 //----------------------------------------------------------------------------
 // ENDHEADER"
       ;;
-      *.sh | Makefile.in)
+      *.sh)
       local comment="# "
       local header_template="#!/bin/bash
 # Matrix Product Toolkit http://mptoolkit.qusim.net/
@@ -412,7 +412,7 @@ while IFS= read -r file; do
    fi
 
    case "$file" in
-    *.c | *.cc | *.cpp | *.h | *.sh | *.py | Makefile.in)
+    *.c | *.cc | *.cpp | *.h | *.sh | *.py)
       # Continue with processing
       ;;
     *)

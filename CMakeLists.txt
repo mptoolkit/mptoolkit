@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Keep the bootstrap Release default close to Autoconf and uni20 without
-# clobbering user-provided or toolchain-provided release flags.
+# Respect Release flags supplied by the user or toolchain.
 set(MPTK_DEFAULT_CXX_FLAGS_RELEASE "-DNDEBUG -O2")
 if(NOT DEFINED CMAKE_CXX_FLAGS_RELEASE)
   set(CMAKE_CXX_FLAGS_RELEASE "${MPTK_DEFAULT_CXX_FLAGS_RELEASE}"
@@ -12,7 +11,7 @@ project(MPToolkit LANGUAGES C CXX)
 
 if(CMAKE_CONFIGURATION_TYPES)
   message(FATAL_ERROR
-    "MPToolkit's CMake bootstrap currently supports only single-config generators. "
+    "MPToolkit requires a single-config CMake generator. "
     "Use Ninja (recommended) or Unix Makefiles with -DCMAKE_BUILD_TYPE=Release or Debug.")
 endif()
 

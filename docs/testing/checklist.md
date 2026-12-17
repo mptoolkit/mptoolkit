@@ -8,9 +8,7 @@ Scope:
 - cover the supported toolkit and model surface in this repository
 - eventually cover every model generator in `models/`
 - explicitly do **not** treat `models/contrib/` as required coverage
-- explicitly do **not** require declarative integration coverage for binaries
-  listed under `experimental-tools` in `Makefile.in` unless they are later
-  promoted into the supported tool set
+- use `MPTK_TOOLS` in `CMakeLists.txt` to identify the supported tools
 
 The point is not to cross every tool with every model. The point is to build a
 test catalog that gives strong confidence in the high-level workflows while the
@@ -85,13 +83,8 @@ When in doubt, ask:
 
 If the answer is yes, it probably deserves direct coverage.
 
-Tool-scope rule:
-
-- treat the `tools` list in `Makefile.in` as the required integration-test
-  surface
-- treat the `experimental-tools` list as deferred by default
-- if an experimental tool becomes supported, move it into the required list and
-  then add coverage here
+When promoting an experimental tool, add it to `MPTK_TOOLS` in
+`CMakeLists.txt` and include its integration coverage here.
 
 ## High-Priority Risk Areas
 
@@ -291,9 +284,7 @@ Finite-algorithm note:
 
 ### Deferred Experimental Tools
 
-These binaries currently live in `experimental-tools` in `Makefile.in`, so
-they are not part of the required declarative integration-test surface unless
-they are promoted later.
+Coverage for tools outside `MPTK_TOOLS` is optional.
 
 - `mp-fluctuation`
 

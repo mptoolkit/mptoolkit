@@ -18,10 +18,8 @@ in ignored local override files, not here.
 
 ## Project Context
 
-- MPToolkit is currently transitioning through C++17/C++20 cleanup, Boost
-  reduction, and eventual CMake migration.
-- Autoconf is still the active build system on `main` unless the current task is
-  explicitly on the CMake branch.
+- MPToolkit uses CMake and C++20. See `README.md` for build dependencies,
+  configuration options, and installation.
 - The legacy `LinearAlgebra` tree is expected to be replaced by uni20 later.
   Avoid large cosmetic refactors there unless they are needed for the task.
 - The parser stack still uses Boost.Spirit and is expected to be replaced later.
@@ -35,17 +33,21 @@ in ignored local override files, not here.
 - Choose the concrete build directory from explicit user instructions, ignored
   local override files, or a task-specific out-of-tree directory. Do not encode
   machine-specific build paths or symlink names as repository policy.
-- Configure from the build directory using the source tree's `configure` script.
-- Build from the build directory, for example:
-  `make -C <build-dir> <target>`
-- Do not run plain `make` from the source root.
+- Configure with `cmake -S <source-dir> -B <build-dir> -G Ninja` or another
+  single-configuration generator.
+- Build with `cmake --build <build-dir>` or select individual targets with
+  `--target <target>`.
+- CMake generates `config.h` in the build directory from `cmake/config.h.in`.
+  Edit the template or CMake inputs for configuration changes.
 
 ## Integration Tests
 
 - The integration suites are currently the main practical regression tests.
-- Run integration tests against the build directory, for example:
-  `scripts/mptk-test --bin-dir <build-dir> [suite ...]`
-- For focused checks, pass suite names explicitly.
+- After a default build, `ctest --test-dir <build-dir> --output-on-failure`
+  runs the CTest checks. Use `cmake --build <build-dir> --target test-integration`
+  for the full integration suite.
+- For focused checks, run `<source-dir>/scripts/mptk-test --config Release <suite>`
+  from the build directory. Match `--config` to the build type.
 - Use temporary work roots unless the task requires preserving outputs.
 - Old low-level tests, especially in `linearalgebra/test`, may be useful smoke
   tests but should not be treated as comprehensive coverage.
@@ -55,25 +57,16 @@ in ignored local override files, not here.
   - `spinchain-matrix-tools`
   - `spinchain-ibc-dynamics`
 
-## Autoconf Outputs
-
-- Let Make regenerate Autoconf outputs when `configure.ac`, `aclocal.m4`, or
-  `stamp-h.in` is actually out of date.
-- If Autoconf runs from the source tree, clean source-local detritus afterward:
-  `autom4te.cache/` and `configure~`.
-- Do not hand-edit generated `configure` or `config.h.in`; edit the source
-  Autoconf inputs and regenerate.
-
 ## Source Tree Hygiene
 
-- If `Makefile`, `config.h`, `*.o`, `*.d`, or toolkit executables appear in the
-  source root, treat that as an accidental in-source build and clean it up
-  before continuing.
+- If `CMakeCache.txt`, `CMakeFiles/`, `build.ninja`, `Makefile`, `config.h`,
+  `*.o`, `*.d`, or toolkit executables appear in the source root, treat that
+  as an accidental in-source build and clean it up before continuing.
 - Do not remove unrelated untracked files unless explicitly asked.
 - Before finishing build or test work, check:
   `git status --short --branch`
   and
-  `find . -maxdepth 1 \( -name 'Makefile' -o -name 'config.h' -o -name '*.o' -o -name '*.d' -o -name 'autom4te.cache' -o -name 'configure~' \) -print`
+  `find . -maxdepth 1 \( -name 'CMakeCache.txt' -o -name 'CMakeFiles' -o -name 'build.ninja' -o -name 'Makefile' -o -name 'config.h' -o -name '*.o' -o -name '*.d' \) -print`
 
 ## Answering And Review Rules
 
@@ -90,7 +83,7 @@ in ignored local override files, not here.
 ## Migration Roadmap Cautions
 
 - Do not mix unrelated migration layers in one change unless explicitly asked.
-- C++17 cleanup, C++20 cleanup, EXPOKIT removal, CMake migration, and uni20
+- C++17 cleanup, C++20 cleanup, EXPOKIT removal, build changes, and uni20
   replacement work should normally remain separate PRs.
 - Do not remove Boost.Spirit or Boost.Program_options opportunistically.
 - Do not replace `LinearAlgebra` piecemeal with uni20 unless the task is
