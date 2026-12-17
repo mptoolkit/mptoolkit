@@ -30,7 +30,8 @@ class FiniteDMRG : public DMRG
 
       // Add a fixed reference before the first sweep.
       void AddOrthogonalState(FiniteWavefunctionLeft const& x);
-      std::vector<StateComponent> LocalConstraints(int First, int Last) const override;
+      void AddPenaltyState(FiniteWavefunctionLeft const& x, double Weight);
+      LocalDMRGConstraints LocalConstraints(int First, int Last) const override;
       void CheckOverlaps(FiniteWavefunctionLeft const& Result, double Tolerance) const;
 
       // get the current wavefunction
@@ -68,12 +69,20 @@ class FiniteDMRG : public DMRG
          StateComponent Project(int First, int Last) const;
       };
 
-      std::vector<Reference> References;
-      // Rows are coefficients of an orthonormal basis of the global reference span.
-      LinearAlgebra::Matrix<std::complex<double>> ReferenceBasis;
-      void BuildReferenceBasis();
-      double SubspaceOverlap(LinearAlgebra::Vector<std::complex<double>> const& b) const;
-      double CurrentOverlap() const;
+      struct ReferenceSet
+      {
+         std::vector<Reference> References;
+         // Rows are coefficients of an orthonormal basis of the global reference span.
+         LinearAlgebra::Matrix<std::complex<double>> ReferenceBasis;
+         void BuildReferenceBasis();
+         std::vector<StateComponent> LocalVectors(int First, int Last) const;
+         double SubspaceOverlap(LinearAlgebra::Vector<std::complex<double>> const& b) const;
+      };
+
+      void AddReference(ReferenceSet& Set, FiniteWavefunctionLeft const& x, char const* Option);
+      double CurrentOverlap(ReferenceSet const& Set) const;
+      ReferenceSet Orthogonal, Penalty;
+      double PenaltyWeight = 0;
 };
 
 #endif

@@ -26,40 +26,55 @@
 #include <filesystem>
 #include <stdexcept>
 
-struct DMRGOrthogonalOptions
+struct DMRGReferenceOptions
 {
-   std::vector<std::string> Files;
+   std::vector<std::string> OrthogonalFiles, PenaltyFiles;
    double Tolerance = 1e-10;
+
+   bool empty() const { return OrthogonalFiles.empty() && PenaltyFiles.empty(); }
 
    void AddOptions(boost::program_options::options_description& Desc)
    {
       Desc.add_options()
-         ("orthogonal", boost::program_options::value(&Files)->composing(),
+         ("orthogonal", boost::program_options::value(&OrthogonalFiles)->composing(),
           "keep the state orthogonal to this finite MPS (repeatable, Lanczos only)")
          ("orthogonal-tol", boost::program_options::value(&Tolerance)->default_value(Tolerance),
-          "maximum normalized overlap with the reference subspace when saving");
+          "maximum normalized overlap with the --orthogonal subspace when saving")
+         ("penalty", boost::program_options::value(&PenaltyFiles)->composing(),
+          "penalize overlap with this finite MPS (repeatable, Lanczos only)")
+         ("penalty-weight", boost::program_options::value<double>(),
+          "positive energy multiplying the squared overlap with the --penalty span");
    }
 
-   void Load(FiniteDMRG& Dmrg, std::string const& Target) const
+   void Load(FiniteDMRG& Dmrg, std::string const& Target,
+             boost::program_options::variables_map const& Options) const
    {
-      if (Files.empty())
+      if (!PenaltyFiles.empty() && !Options.count("penalty-weight"))
+         throw std::runtime_error("--penalty requires --penalty-weight");
+      if (PenaltyFiles.empty() && Options.count("penalty-weight"))
+         throw std::runtime_error("--penalty-weight requires --penalty");
+      if (empty())
          return;
-      if (!(Tolerance > 0 && Tolerance < 1))
+      if (!OrthogonalFiles.empty() && !(Tolerance > 0 && Tolerance < 1))
          throw std::runtime_error("--orthogonal-tol must be between zero and one");
       if (Dmrg.Solver().GetSolver() != LocalEigensolver::Solver::Lanczos || Dmrg.Solver().EvolveDelta != 0)
-         throw std::runtime_error("--orthogonal requires Lanczos without --evolve");
+         throw std::runtime_error("--orthogonal and --penalty require Lanczos without --evolve");
       if (Dmrg.size() < 2)
-         throw std::runtime_error("--orthogonal requires at least two sites for a sweep");
-      for (auto const& File : Files)
+         throw std::runtime_error("--orthogonal and --penalty require at least two sites for a sweep");
+      auto LoadReference = [&](std::string const& File, std::string const& Option)
       {
          if (!std::filesystem::exists(File))
-            throw std::runtime_error("Missing --orthogonal reference: " + File);
+            throw std::runtime_error("Missing " + Option + " reference: " + File);
          if (std::filesystem::equivalent(File, Target))
-            throw std::runtime_error("--orthogonal reference must be distinct from the output wavefunction");
-         std::cout << "Loading orthogonal state: " << File << std::endl;
+            throw std::runtime_error(Option + " reference must be distinct from the output wavefunction");
+         std::cout << "Loading " << Option << " state: " << File << std::endl;
          pvalue_ptr<MPWavefunction> Ref = pheap::ImportHeap(File);
-         Dmrg.AddOrthogonalState(Ref->get<FiniteWavefunctionLeft>());
-      }
+         return Ref->get<FiniteWavefunctionLeft>();
+      };
+      for (auto const& File : OrthogonalFiles)
+         Dmrg.AddOrthogonalState(LoadReference(File, "--orthogonal"));
+      for (auto const& File : PenaltyFiles)
+         Dmrg.AddPenaltyState(LoadReference(File, "--penalty"), Options["penalty-weight"].as<double>());
    }
 };
 

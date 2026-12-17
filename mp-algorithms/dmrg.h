@@ -54,7 +54,7 @@ class DMRG
       std::complex<double> Solve();
 
       // Reference states contracted into the active block [First, Last].
-      virtual std::vector<StateComponent> LocalConstraints(int, int) const { return {}; }
+      virtual LocalDMRGConstraints LocalConstraints(int, int) const { return {}; }
 
       // returns the energy, calculated from a matrix-vector product
       std::complex<double> Energy() const;

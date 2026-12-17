@@ -26,6 +26,16 @@
 #include "common/statistics.h"
 #include <vector>
 
+// Local images of two independently orthonormalized global reference sets.
+// Their norms in the current block can be less than one.
+struct LocalDMRGConstraints
+{
+   std::vector<StateComponent> Orthogonal;
+   std::vector<StateComponent> Penalty;
+   double PenaltyWeight = 0;
+   bool CheckPenaltyGuess = false;
+};
+
 class LocalEigensolver
 {
    public:
@@ -61,7 +71,7 @@ class LocalEigensolver
 				 StateComponent const& LeftBlockHam,
 				 OperatorComponent const& H,
 				 StateComponent const& RightBlockHam,
-                                 std::vector<StateComponent> const& Constraints = {});
+                                 LocalDMRGConstraints const& Constraints = {});
 
       // Eigensolver parameters
       // Eigensolver tolerance is min(sqrt(AverageFidelity()) * FidelityScale, MaxTol)
@@ -100,6 +110,7 @@ class LocalEigensolver
 
       std::complex<double> LastEnergy() const { return LastEnergy_; }
       double LastEnergyReal() const { return LastEnergy_.real(); }
+      double LastPenalty() const { return LastPenalty_; }
       double LastFidelityLoss() const { return LastFidelityLoss_; }
       double LastTol() const { return LastTol_; }
       double LastIter() const { return LastIter_; }
@@ -110,6 +121,7 @@ class LocalEigensolver
       // information on the last solver application
       double LastFidelityLoss_;
       std::complex<double> LastEnergy_;
+      double LastPenalty_ = 0;
       double LastTol_;
       int LastIter_;
       std::complex<double> ShiftInvertEnergy;

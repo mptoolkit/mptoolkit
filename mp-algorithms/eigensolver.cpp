@@ -57,7 +57,8 @@ struct MPSMultiply
 
 namespace
 {
-double ProjectedLanczos(StateComponent& C, MPSMultiply const& Multiply,
+template <typename MultiplyFunc>
+double ProjectedLanczos(StateComponent& C, MultiplyFunc const& Multiply,
                         std::vector<StateComponent> const& Constraints,
                         int& Iterations, double& Tol, int MinIter, int Verbose)
 {
@@ -306,7 +307,7 @@ LocalEigensolver::Solve(StateComponent& C,
                         StateComponent const& LeftBlockHam,
                         OperatorComponent const& H,
                         StateComponent const& RightBlockHam,
-                        std::vector<StateComponent> const& Constraints)
+                        LocalDMRGConstraints const& Constraints)
 {
    DEBUG_CHECK_EQUAL(C.Basis1(), LeftBlockHam.Basis2());
    DEBUG_CHECK_EQUAL(C.Basis2(), RightBlockHam.Basis1());
@@ -316,8 +317,10 @@ LocalEigensolver::Solve(StateComponent& C,
 
    DoLogThisTime = true;
 
-   if (!Constraints.empty() && (Solver_ != Solver::Lanczos || EvolveDelta != 0))
-      throw std::runtime_error("Orthogonality requires Lanczos without imaginary time evolution");
+   LastPenalty_ = 0;
+   if ((!Constraints.Orthogonal.empty() || !Constraints.Penalty.empty())
+       && (Solver_ != Solver::Lanczos || EvolveDelta != 0))
+      throw std::runtime_error("DMRG references require Lanczos without imaginary time evolution");
 
    StateComponent ROld = C;
 
@@ -359,10 +362,55 @@ LocalEigensolver::Solve(StateComponent& C,
       if (Solver_ == Solver::Lanczos)
       {
          MPSMultiply Multiply(LeftBlockHam, H, RightBlockHam);
-         if (Constraints.empty())
-            LastEnergy_ = Lanczos(C, Multiply, LastIter_, LastTol_, MinIter, Verbose-1);
-         else
-            LastEnergy_ = ProjectedLanczos(C, Multiply, Constraints, LastIter_, LastTol_, MinIter, Verbose);
+         auto Apply = [&](StateComponent const& X)
+         {
+            StateComponent Y = Multiply(X);
+            // V^dagger P V is a sum of outer products. Normalizing these
+            // local vectors would change the penalty as the basis moves.
+            for (auto const& F : Constraints.Penalty)
+               Y += (Constraints.PenaltyWeight * inner_prod(F, X)) * F;
+            return Y;
+         };
+         auto Minimize = [&](StateComponent& X, int& Iter, double& Tol)
+         {
+            if (Constraints.Orthogonal.empty())
+               return Lanczos(X, Apply, Iter, Tol, MinIter, Verbose-1);
+            return ProjectedLanczos(X, Apply, Constraints.Orthogonal, Iter, Tol, MinIter, Verbose);
+         };
+         double const RequestedTol = LastTol_;
+         LastEnergy_ = Minimize(C, LastIter_, LastTol_);
+         if (!Constraints.Penalty.empty())
+         {
+            auto PenaltyCost = [&](StateComponent const& X)
+            {
+               double Weight = 0;
+               for (auto const& F : Constraints.Penalty)
+                  Weight += std::norm(inner_prod(F, X));
+               return Constraints.PenaltyWeight * (Weight / norm_frob_sq(X));
+            };
+            LastPenalty_ = PenaltyCost(C);
+            // A copied reference can still be an exact eigenvector after
+            // shifting it. On first-sweep breakdown inside the penalty span,
+            // try a second Krylov space and keep the lower objective.
+            if (Constraints.CheckPenaltyGuess && LastIter_ == 1
+                && LastPenalty_ >= (1 - 1e-12) * Constraints.PenaltyWeight)
+            {
+               StateComponent Trial = MakeRandomStateComponent(C.LocalBasis(), C.Basis1(), C.Basis2());
+               int Iter = MaxIter;
+               double Tol = RequestedTol;
+               double Objective = Minimize(Trial, Iter, Tol);
+               if (Objective < LastEnergy_.real())
+               {
+                  C = std::move(Trial);
+                  LastEnergy_ = Objective;
+                  LastPenalty_ = PenaltyCost(C);
+                  LastTol_ = Tol;
+               }
+               LastIter_ += Iter;
+            }
+            // Report the physical energy before truncation.
+            LastEnergy_ -= LastPenalty_;
+         }
       }
       else if (Solver_ == Solver::Arnoldi || Solver_ == Solver::ArnoldiSmallest)
       {

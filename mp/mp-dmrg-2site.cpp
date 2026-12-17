@@ -295,8 +295,8 @@ int main(int argc, char** argv)
          ("flush", prog_opt::bool_switch(&Flush), "Flush terminal output after each line")
           ;
 
-      DMRGOrthogonalOptions Orthogonal;
-      Orthogonal.AddOptions(desc);
+      DMRGReferenceOptions References;
+      References.AddOptions(desc);
       prog_opt::options_description opt;
       opt.add(desc);
 
@@ -374,7 +374,7 @@ int main(int argc, char** argv)
       dmrg.Solver().SetShiftInvertEnergy(ShiftInvertEnergy);
       dmrg.Solver().SetSubspaceSize(SubspaceSize);
       dmrg.Solver().SetPreconditioning(UsePreconditioning);
-      Orthogonal.Load(dmrg, FName);
+      References.Load(dmrg, FName, vm);
       dmrg.Solver().SetInitialFidelity(1, InitialFidelity);
 
       EigenSortByWeight = true; // Global variable in density.cpp, to change the eigenvalue sort function
@@ -411,7 +411,7 @@ int main(int argc, char** argv)
       // finished the iterations.
       std::cout << "Orthogonalizing wavefunction...\n";
       Wavefunction.Wavefunction() = dmrg.Wavefunction();
-      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), Orthogonal.Tolerance);
+      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), References.Tolerance);
 
       // any other attributes?
       Wavefunction.Attributes()["LastEnergy"] = formatting::format_complex(dmrg.Solver().LastEnergy());

@@ -239,6 +239,7 @@ Finite-algorithm note:
 
 - [x] `mp-overlap`
 - [x] `mp-ioverlap`
+- [x] `mp-trace-distance`
 - [x] `mp-imoments`
 - [x] `mp-imoments-cross`
 - [ ] `mp-iexpectation` (obsolete; use `mp-expectation`)

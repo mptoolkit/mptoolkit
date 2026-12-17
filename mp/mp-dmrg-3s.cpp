@@ -226,8 +226,8 @@ int main(int argc, char** argv)
          ("verbose,v", prog_opt_ext::accum_value(&Verbose), "increase verbosity (can be used more than once)")
          ;
 
-      DMRGOrthogonalOptions Orthogonal;
-      Orthogonal.AddOptions(desc);
+      DMRGReferenceOptions References;
+      References.AddOptions(desc);
       prog_opt::options_description opt;
       opt.add(desc);
 
@@ -304,8 +304,8 @@ int main(int argc, char** argv)
       dmrg.Solver().SetShiftInvertEnergy(ShiftInvertEnergy);
       dmrg.Solver().SetSubspaceSize(SubspaceSize);
       dmrg.Solver().SetPreconditioning(UsePreconditioning);
-      Orthogonal.Load(dmrg, FName);
-      if (!Orthogonal.Files.empty())
+      References.Load(dmrg, FName, vm);
+      if (!References.empty())
          dmrg.Solver().SetInitialFidelity(1, 1e-7);
 
       StatesInfo SInfo;
@@ -342,7 +342,7 @@ int main(int argc, char** argv)
       // finished the iterations.
       std::cout << "Orthogonalizing wavefunction...\n";
       Wavefunction.Wavefunction() = dmrg.Wavefunction();
-      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), Orthogonal.Tolerance);
+      dmrg.CheckOverlaps(Wavefunction.get<FiniteWavefunctionLeft>(), References.Tolerance);
 
       // any other attributes?
       Wavefunction.Attributes()["LastEnergy"] = formatting::format_complex(dmrg.Solver().LastEnergy());
