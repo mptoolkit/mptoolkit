@@ -435,17 +435,16 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
          double Trunc = Info.TruncationError();
          if (Trunc == 0)
             Trunc = Info.SmallestKeptEigenvalue();
-         //TRACE(Trunc);
-         // In the mixing strategy, we construct the SVD of the combined CMat with the 3S term
-         StateComponent D = contract_from_right(herm(W*P*H), C, RightHam, herm(RNull));
-         MatrixOperator X = ReshapeBasis1(D);
-         // X is wdm × k
-         // Need to do a factorization to make it k × k
-         X = QR_Factorize(X).second;
-         StateComponent XNull = X * RNull;
+         // Project the same Hamiltonian action as in RSVD. The individual
+         // MPO channels need not be Hermitian even when their sum is.
+         StateComponent D = contract_from_right(herm(W*P*H), RNull, RightHam, herm(C));
+         // D is k x (w*m). For D = L Q, the isometry Q^dagger in
+         // D^dagger RNull drops out of the right reduced density matrix.
+         MatrixOperator X = LQ_Factorize(ReshapeBasis2(D)).first;
+         StateComponent XNull = herm(X) * RNull;
          X = ReshapeBasis2(XNull);
-         double g = 1.0;
-         X *= g*std::sqrt(Trunc)/norm_frob(X);
+         if (double Norm = norm_frob(X); Norm > 0)
+            X *= std::sqrt(Trunc)/Norm;
          MatrixOperator CX = tensor_col_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Right);
          auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
@@ -612,8 +611,8 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
          X = LQ_Factorize(X).first;
          StateComponent XNull = LNull * X;
          X = ReshapeBasis1(XNull);
-         double g = 1.0;
-         X *= g*std::sqrt(Trunc)/norm_frob(X);
+         if (double Norm = norm_frob(X); Norm > 0)
+            X *= std::sqrt(Trunc)/Norm;
          MatrixOperator CX = tensor_row_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Left);
          auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
