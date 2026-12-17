@@ -546,6 +546,7 @@ mp-dmrg : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o 
 mp-dmrg-3s : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o eigensolver.o packunpack.o
 mp-dmrg-2site : $(mpoobj) random_wavefunc.o infinitelattice.o stateslist.o ef-optim.o eigensolver.o packunpack.o
 mp-overlap : finitewavefunctionleft.o
+mp-check-ortho mp-trace-distance test-trace-distance : canonical_residuals.o
 mp-trace-distance test-trace-distance : trace_distance.o trace_distance_finite.o
 test-trace-distance : trace-distance-finite.o
 mp-scale : finitewavefunctionleft.o number-parser.o

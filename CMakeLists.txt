@@ -397,6 +397,7 @@ set(MPTK_CORE_SOURCES
   tensor/tensor_eigen.cpp
   tensor/tensorproduct.cpp
   tensor/tensorsum.cpp
+  wavefunction/canonical_residuals.cpp
   wavefunction/canonicalwavefunction.cpp
   wavefunction/ea.cpp
   wavefunction/finitewavefunctionleft.cpp

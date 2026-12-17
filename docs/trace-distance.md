@@ -95,6 +95,12 @@ The interpretation assumes injective iMPS. For a non-injective state
 the largest eigenvalue can describe just one shared block. The
 `--tol` option sets the mixed eigensolver tolerance (default `1e-14`).
 The accuracy of small distances also depends on canonical form and
-conditioning of the dominant eigenspace. Use `mp-check-ortho` to inspect
-a left-canonical file. The built-in consistency checks reject canonical
-residuals above `1e-10` and do not certify accuracy to that many digits.
+conditioning of the dominant eigenspace.
+
+`mp-check-ortho` and `mp-trace-distance` use the same canonical residuals.
+Use `mp-check-ortho -v` to inspect a left-canonical file site by site.
+It reports each error relative to its own reference as well as in
+absolute units. Only `mp-trace-distance` applies a cutoff of `1e-10`.
+It tests left orthogonality in absolute units and scales both density
+checks by the Frobenius norm of the right boundary density. Passing
+these checks does not guarantee ten digits of accuracy.

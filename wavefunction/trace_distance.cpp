@@ -18,6 +18,7 @@
 // ENDHEADER
 
 #include "trace_distance.h"
+#include "canonical_residuals.h"
 #include "mp-algorithms/transfer.h"
 #include <algorithm>
 #include <cmath>
@@ -38,25 +39,15 @@ using Infinite = InfiniteWavefunctionLeft;
 void check_canonical(Infinite const& Psi)
 {
    constexpr double Tol = 1E-10;
-   MatrixOperator const Boundary = Psi.density_r();
-   MatrixOperator Rho = Boundary;
-   double const Scale = norm_frob(Rho);
-   if (!(Scale > 0) || !std::isfinite(Scale))
+   auto const R = canonical_residuals(Psi);
+   if (!(R.BoundaryDensityNorm > 0))
       throw std::invalid_argument("Invalid iMPS boundary density");
-   for (int i = Psi.size() - 1; i >= 0; --i)
-   {
-      auto const A = Psi[i];
-      auto const Id = MatrixOperator::make_identity(A.Basis1());
-      auto const Gram = operator_prod(herm(A), Id, A);
-      if (!(norm_frob(Gram - MatrixOperator::make_identity(A.Basis2())) <= Tol))
-         throw std::invalid_argument("iMPS fails left orthogonality, check canonical form");
-      Rho = operator_prod(A, Rho, herm(A));
-      auto const C = Psi.lambda(i);
-      MatrixOperator const Stored = C * C;
-      if (!(norm_frob(Rho - Stored) <= Tol * Scale))
-         throw std::invalid_argument("iMPS Schmidt values disagree with the propagated density");
-   }
-   if (!(norm_frob(Rho - delta_shift(Boundary, Psi.qshift())) <= Tol * Scale))
+   if (R.MaxLeftOrthogonality.Abs > Tol)
+      throw std::invalid_argument("iMPS fails left orthogonality, check canonical form");
+   // Use the same density scale at every cut, including the shifted boundary.
+   if (R.MaxStoredDensity.Abs > Tol * R.BoundaryDensityNorm)
+      throw std::invalid_argument("iMPS Schmidt values disagree with the propagated density");
+   if (R.RightDensityFixedPoint.Abs > Tol * R.BoundaryDensityNorm)
       throw std::invalid_argument("iMPS density fails to close across the unit-cell shift");
 }
 
