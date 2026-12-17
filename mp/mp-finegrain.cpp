@@ -159,7 +159,7 @@ int main(int argc, char** argv)
       M = Lambda;
 
       M = herm(M) * M; // convert to a density matrix
-      PsiL = InfiniteWavefunctionLeft::Construct(Psi, QShift, M, PsiL.log_amplitude()/Finegrain, Verbose);
+      PsiL = InfiniteWavefunctionLeft::Construct(Psi, QShift, M, PsiL.log_amplitude(), Verbose);
       Psi = LinearWavefunction(); // destroy it, we don't need it anymore
 
       PsiPtr.mutate()->Wavefunction() = PsiL;

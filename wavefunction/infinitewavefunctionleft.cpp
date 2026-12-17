@@ -865,7 +865,9 @@ coarse_grain(InfiniteWavefunctionLeft const& Psi, int N, int Verbose)
    LinearWavefunction PsiL;
    RealDiagonalOperator Lambda;
    std::tie(PsiL, Lambda) = get_left_canonical(Psi);
-   return InfiniteWavefunctionLeft::ConstructFromOrthogonal(coarse_grain(PsiL, N), Psi.qshift(), Lambda, Psi.log_amplitude()*N, Verbose);
+   // The log amplitude is per cell. Any extension was already accounted for by repeat().
+   return InfiniteWavefunctionLeft::ConstructFromOrthogonal(
+      coarse_grain(PsiL, N), Psi.qshift(), Lambda, Psi.log_amplitude(), Verbose);
 }
 
 std::tuple<RealDiagonalOperator, LinearWavefunction>

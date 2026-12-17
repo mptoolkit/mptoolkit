@@ -3,6 +3,11 @@ version: 0
 imports:
   - ../recipes/mptoolkit-probes.yaml
 
+recipes:
+  coarsegrained_log_overlap:
+    probe: mp-ioverlap --quiet --rate --coarsegrain1 2 -u 1 {state}
+    extract: last_float
+
 fixtures:
   lat:
     run: spinchain-u1 -o lat
@@ -51,6 +56,36 @@ fixtures:
           abs: 1e-12
 
 tests:
+  graining_preserves_log_amplitude_when_the_cell_already_fits:
+    use: infinite_neel2
+    steps:
+      - run: mp-scale --log psi 0.4
+      - run: mp-coarsegrain --coarsegrain 2 psi coarse
+        outputs:
+          grouped: coarse
+      - run: mp-finegrain --finegrain 2 -l lat coarse fine
+        outputs:
+          restored: fine
+    expect:
+      # Check both stages since opposite scaling errors cancel in a round trip.
+      - info_log_amplitude: {state: coarse, approx: 0.4, abs: 1e-12}
+      - info_log_amplitude: {state: fine, approx: 0.4, abs: 1e-12}
+
+  coarsegrain_counts_the_repeated_cell_once:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o up 0.5
+        outputs:
+          original: up
+      - run: mp-scale --log up 0.75
+      - run: mp-coarsegrain --coarsegrain 2 up coarse
+        outputs:
+          grouped: coarse
+    expect:
+      # One grouped site contains two copies. The self-overlap includes bra and ket.
+      - info_log_amplitude: {state: coarse, approx: 1.5, abs: 1e-12}
+      - coarsegrained_log_overlap: {state: up, approx: 3.0, abs: 1e-12}
+
   coarsegrain_reduces_the_unit_cell_size:
     use: infinite_neel2_coarse
     expect:
