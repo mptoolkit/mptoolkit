@@ -5,6 +5,14 @@ on:
     branches: ['**']
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  CTEST_TARGETS: testexponential test-kondo test-check-ortho-fixtures mp-check-ortho
+
 jobs:
   build:
 
@@ -28,18 +36,26 @@ jobs:
           -DMPTK_WITH_OPENMP=ON \
           -DMPTK_FORTRAN_COMPLEX_RETURN=auto
     - name: Build CTest targets
-      run: cmake --build build --target testexponential test-kondo test-check-ortho-fixtures mp-check-ortho --parallel 2
+      run: cmake --build build --target $CTEST_TARGETS --parallel 2
     - name: Run CTest
       working-directory: build
-      run: ctest --output-on-failure
+      run: ctest --output-on-failure --no-tests=error
     - name: Build and run integration suites
       run: cmake --build build --target test-integration --parallel 2
+    - name: Smoke-test installed tools and models
+      working-directory: build
+      run: |
+        prefix="$RUNNER_TEMP/mptk"
+        cmake --install . --prefix "$prefix"
+        test -x "$prefix/bin/mp-construct"
+        test ! -e "$prefix/bin/spinchain"
+        cmake --install . --prefix "$prefix" --component models
+        test -x "$prefix/bin/spinchain"
+        ../scripts/mptk-test --bin-dir "$prefix/bin" spinchain-smoke
     - name: Stress-test AKLT convergence on main
       id: stress
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       working-directory: build
-      env:
-        OPENBLAS_NUM_THREADS: '1'
       run: |
         ../scripts/mptk-stress-test --bin-dir . --config Release \
           --iterations 100 --log-dir "$RUNNER_TEMP/aklt-stress"
@@ -49,3 +65,24 @@ jobs:
       with:
         name: aklt-stress-logs
         path: ${{ runner.temp }}/aklt-stress/
+
+  clang-debug:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install dependencies
+      run: |
+        sudo apt-get -y update
+        sudo apt-get -y install --no-install-recommends \
+          clang-18 libarpack2-dev libboost-program-options-dev libgmp-dev libopenblas-dev
+    - name: Configure with assertions and without OpenMP
+      run: |
+        cmake -S . -B build -G Ninja \
+          -DCMAKE_CXX_COMPILER=clang++-18 \
+          -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g0 \
+          -DMPTK_ENABLE_IPO=OFF -DMPTK_WITH_OPENMP=OFF -DBLA_VENDOR=OpenBLAS
+    - name: Build CTest targets
+      run: cmake --build build --target $CTEST_TARGETS --parallel 2
+    - name: Run CTest
+      run: ctest --test-dir build --output-on-failure --no-tests=error
