@@ -51,6 +51,7 @@ InfiniteWavefunctionLeft check_cell(LinearWavefunction const& psi, QuantumNumber
                                     double scale)
 {
    auto const result = mixed_canonicalize(psi, shift);
+   require(result.Converged, "Symmetry test did not converge");
    auto const& L = result.Left;
    auto const& R = result.Right;
    require(L.size() == int(psi.size()) && R.size() == L.size(), "Changed unit cell length");

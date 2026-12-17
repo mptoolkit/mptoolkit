@@ -59,7 +59,7 @@ struct MixedCanonicalResult
 // Experimental, for a nonzero iMPS with a simple dominant fixed point.
 // Both results carry the same per-cell log amplitude and Schmidt values.
 // Warns and returns a recoverable pair if the residual checks fail.
-// Invalid input, nonfinite results and empty support remain errors.
+// Invalid input, a zero state and nonfinite results remain errors.
 MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi,
                                        QuantumNumber const& QShift,
                                        MixedCanonicalOptions const& Options = {});

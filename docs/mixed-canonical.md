@@ -61,7 +61,8 @@ factor is refined, since a small residual can hide a poorly resolved weak
 direction. For an identity acting on two orthogonal product branches,
 starting from $\Lambda$ can preserve their relative weights.
 
-If the supplied factor has full support, the solver can continue from
+An all-zero seed contributes no information, so the solver restarts
+with a normalized identity. If the supplied factor has full support, it can continue from
 its first image. The independently computed left growth rate checks that the
 two iterations agree. If the seed is annihilated, fails to close with
 deficient support or converges to a different growth rate, the solver
@@ -271,7 +272,9 @@ mp-iapply --max-sweeps 1024 'lat:prod_unit(I(0))' saved recovered
 mp-check-ortho recovered
 ```
 
-Invalid input, nonfinite values and empty support still raise exceptions.
+An excessive rank cutoff also preserves the applied cell, even if it
+would discard every Schmidt value. Retry with a lower `RankTolerance`.
+Invalid input, a zero wavefunction and nonfinite results still raise exceptions.
 
 ## Limits
 

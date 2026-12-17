@@ -133,6 +133,7 @@ void test_dense_cell()
       psi.push_back(M);
    }
    auto pair = mixed_canonicalize(psi, q);
+   require(pair.Converged, "Dense cell did not converge");
    double norm = 0, left = 0, right = 0;
    for (int bits = 0; bits < 64; ++bits)
    {
@@ -153,6 +154,7 @@ void test_scaled_cell()
    auto b = markov(0.4, 1., 0., 1E-200);
    a.push_back(b.get_front());
    auto result = mixed_canonicalize(a, QuantumNumber(a.GetSymmetryList()));
+   require(result.Converged, "Scaled cell did not converge");
    auto const D = result.Left.lambda_r();
    require(std::abs(D(0,0)(1,1) - 0.4) < 1E-13 &&
            std::abs(result.Left.log_amplitude()) < 1E-12, "Scaled QR/LQ cell changed");
@@ -170,6 +172,7 @@ void test_right_boundary()
    MixedCanonicalOptions options;
    options.RightBoundary = D;
    auto pair = mixed_canonicalize(psi, q, options);
+   require(pair.Converged, "Equal branches did not converge");
    MatrixOperator C = pair.Left.lambda_r();
    require(std::abs(norm_frob(pair.Left[0][0] * C) - 0.6) < 1E-13 &&
            std::abs(norm_frob(pair.Left[0][3] * C) - 0.8) < 1E-13,
@@ -184,6 +187,7 @@ void test_right_boundary()
       tensor[weak] *= 1. - 1E-9;
       split.set_front(tensor);
       auto selected = mixed_canonicalize(split, q, options);
+      require(selected.Converged, "Nearly equal branches did not converge");
       MatrixOperator L = selected.Left.lambda_r();
       require(norm_frob(selected.Left[0][weak] * L) < 1E-12,
               "Nearly equal product branches retained the weaker branch");
@@ -191,6 +195,7 @@ void test_right_boundary()
 
    // A nearby but stale factor should converge to the new weights.
    auto changed = mixed_canonicalize(markov(0.4, 1., 0., 1.), q, options);
+   require(changed.Converged, "Stale boundary did not converge");
    auto const lambda = changed.Left.lambda_r();
    require(std::abs(lambda(0,0)(1,1) - 0.4) < 1E-13, "Reused a stale boundary");
 
@@ -199,6 +204,7 @@ void test_right_boundary()
    D(0,0)(1,1) = 5E-13;
    options.RightBoundary = D;
    auto slow = mixed_canonicalize(markov(1E-12, 1E-3, 0., 1.), q, options);
+   require(slow.Converged, "Slow weak direction did not converge");
    auto const spectrum = slow.Left.lambda_r();
    require(spectrum.Basis1().dim(0) == 2 && std::abs(spectrum(0,0)(1,1) - 1E-12) < 3E-15,
            "Accepted a stale weak Schmidt direction");
@@ -214,9 +220,16 @@ void test_right_boundary()
       tensor[0] *= factor;
       split.set_front(tensor);
       auto selected = mixed_canonicalize(split, q, options);
+      require(selected.Converged, "Stale sector did not converge");
       require(std::abs(trace(selected.Right[0][3]) - 1.) < 1E-13,
               "A stale boundary hid the dominant block");
    }
+   D(0,0)(0,0) = 0.;
+   options.RightBoundary = D;
+   auto restarted = mixed_canonicalize(markov(0.4, 1., 0., 1.), q, options);
+   auto const spectrum2 = restarted.Left.lambda_r();
+   require(restarted.Converged && std::abs(spectrum2(0,0)(1,1) - 0.4) < 1E-13,
+           "Zero boundary guess prevented recovery");
 }
 
 void test_support()
@@ -229,6 +242,7 @@ void test_support()
    psi.set_front(M);
    QuantumNumber q(psi.GetSymmetryList());
    auto result = mixed_canonicalize(psi, q);
+   require(result.Converged, "Transient block did not converge");
    require(result.Left.Basis1().dim(0) == 1 && std::abs(result.Left.log_amplitude()) < 1E-13,
            "Transient block survived canonicalization");
    require(std::abs(trace(result.Right[0][0]) - 1.) < 1E-13, "Wrong block survived");
@@ -242,6 +256,7 @@ void test_support()
       tensor[weak] *= 1. - 1E-5;
       close.set_front(tensor);
       auto pair = mixed_canonicalize(close, q);
+      require(pair.Converged, "Nonunitary branches did not converge");
       require(pair.Left.Basis1().dim(0) == 1 && std::abs(pair.Left.log_amplitude()) < 1E-13,
               "Failed to select the dominant block");
       require(std::abs(trace(pair.Right[0][3-weak]) - 1.) < 1E-13,
@@ -253,6 +268,7 @@ void test_support()
    opts.History = 0;
    opts.RankTolerance = 0;
    auto tiny = mixed_canonicalize(markov(1E-16, 1., 0., 1.), q, opts);
+   require(tiny.Converged, "Tiny spectrum did not converge");
    auto const D = tiny.Left.lambda_r();
    require(D.Basis1().dim(0) == 2 && std::abs(D(0,0)(1,1) - 1E-16) < 1E-25,
            "Unexpected cutoff on a resolvable tiny amplitude");
@@ -333,9 +349,26 @@ void test_rejection()
    opts.MaxSweeps = 0;
    reject([&] { mixed_canonicalize(psi, q, opts); });
    opts = {};
-   // Both Schmidt values, 0.4 and sqrt(0.84), fall below this valid cutoff.
-   opts.RankTolerance = 0.99;
+   opts.RankTolerance = 1.;
    reject([&] { mixed_canonicalize(psi, q, opts); });
+}
+
+void test_excessive_cutoff()
+{
+   auto psi = markov(0.4, 1., 0., 1.);
+   QuantumNumber q(psi.GetSymmetryList());
+   for (double cutoff : {0.5, 0.99})
+   {
+      MixedCanonicalOptions opts;
+      opts.RankTolerance = cutoff;
+      auto saved = mixed_canonicalize(psi, q, opts);
+      require(!saved.Converged && saved.StoredInput && saved.MaxDiscardedNorm > 0.39,
+              "Excessive cutoff discarded the input state");
+      auto recovered = mixed_canonicalize(get_left_canonical(saved.Left).first, q);
+      auto const D = recovered.Left.lambda_r();
+      require(recovered.Converged && D.Basis1().dim(0) == 2 &&
+              std::abs(D(0,0)(1,1) - 0.4) < 1E-13, "Lost a recoverable Schmidt value");
+   }
 }
 
 void test_neutral()
@@ -367,6 +400,7 @@ int main()
       test_right_boundary();
       test_support();
       test_sweep_limit();
+      test_excessive_cutoff();
       test_rejection();
       pheap::Shutdown();
    }

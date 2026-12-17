@@ -441,7 +441,11 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
       throw std::invalid_argument("Incompatible right boundary for mixed canonicalization");
    auto remaining = options;
    --remaining.MaxSweeps;
-   auto seed = normalized(MatrixOperator(D));
+   MatrixOperator seed = D;
+   double const seedNorm = norm_frob(seed);
+   if (seedNorm == 0)
+      return solve_gauge(raw, q, false, options);
+   seed *= inverse_scale(seedNorm);
    Sweep cell;
    try
    {
@@ -538,8 +542,8 @@ struct Cut
    }
 };
 
-Cut schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
-            MixedCanonicalResult& result)
+std::optional<Cut> schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
+                           MixedCanonicalResult& result)
 {
    Factors f(C);
    f.normalize();
@@ -565,10 +569,12 @@ Cut schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
          columns.emplace_back(i, n);
       }
    }
-   require(kept.size() && std::isfinite(discarded), "No finite Schmidt support remains");
+   require(std::isfinite(discarded), "Nonfinite discarded Schmidt norm");
    result.MaxDiscardedNorm = std::max(result.MaxDiscardedNorm, discarded);
+   if (!kept.size() || discarded > options.Tolerance)
+      return std::nullopt;
    if (kept == full)
-      return {f.U, f.Vh, f.D};
+      return Cut{f.U, f.Vh, f.D};
 
    MatrixOperator P(full, kept);
    RealDiagonalOperator Lambda = RealDiagonalOperator::make_identity(kept);
@@ -584,7 +590,7 @@ Cut schmidt(MatrixOperator const& C, MixedCanonicalOptions const& options,
       P(i,j) = block;
    }
    Lambda *= 1. / norm_frob(MatrixOperator(Lambda));
-   return {f.U * P, herm(P) * f.Vh, Lambda};
+   return Cut{f.U * P, herm(P) * f.Vh, Lambda};
 }
 
 void check_pair(StateComponent& A, StateComponent& B, MatrixOperator const& C0,
@@ -708,7 +714,17 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
    auto C = mixed_centres(left, right, QShift, options, result);
    std::vector<Cut> cuts(C.size());
    for (std::size_t j = 1; j < cuts.size(); ++j)
-      cuts[j] = schmidt(C[j], options, result);
+   {
+      auto cut = schmidt(C[j], options, result);
+      if (!cut)
+      {
+         std::cerr << "Rank cutoff " << options.RankTolerance << " at bond " << j
+                   << " would discard norm " << result.MaxDiscardedNorm
+                   << ", tolerance " << options.Tolerance << '\n';
+         return MixedCanonicalBuilder::recover(raw, QShift, std::move(result));
+      }
+      cuts[j] = std::move(*cut);
+   }
    // Use a single SVD at the seam, also for degenerate Schmidt values.
    auto const& edge = cuts.back();
    cuts.front() = {delta_shift(edge.U, QShift), delta_shift(edge.Vh, QShift),
@@ -743,7 +759,7 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
          result.MaxSupportError = std::max(result.MaxSupportError, change);
       }
    }
-   if (result.MaxDiscardedNorm > options.Tolerance || result.MaxSupportError > options.Tolerance)
+   if (result.MaxSupportError > options.Tolerance)
    {
       std::cerr << "Discarded norm " << result.MaxDiscardedNorm << ", support error "
                 << result.MaxSupportError << ", tolerance " << options.Tolerance << '\n';
