@@ -1,6 +1,6 @@
 # Legacy Make targets to audit
 
-The last [Makefile.in](https://github.com/mptoolkit/mptoolkit/blob/ecb2ee573d2eb8ca28d8707732fcacccac4c1a80/Makefile.in)
+The last [Makefile.in](https://github.com/mptoolkit/mptoolkit/blob/313f94b1b0ebc365385cc3575926b224bddd8931/Makefile.in)
 before Autoconf removal listed **111 tests and 79 other programs** that
 lack a CMake executable of the same name. Some had already been retired
 or folded into another tool. After reviewing an item, tick its box and
@@ -27,14 +27,14 @@ and runtime checks for these entries are still open.
 ## Scope and existing coverage
 
 This snapshot compares the executable lists and explicit rules in
-`Makefile.in` at `ecb2ee57` with [CMakeLists.txt](../../CMakeLists.txt),
+`Makefile.in` at `313f94b1` with [CMakeLists.txt](../../CMakeLists.txt),
 including contributed models. It counts repeated names once, excludes
 commented rules, and uses the old `VPATH` (lines 85–97) for source lookup.
 The [generic rule](#sources-found-only-through-the-generic-rule) is covered
 separately.
 
-CMake builds 165 of the 355 distinct names, covering all 64 supported
-tools, 34 standard models, 64 optional contributed models and three test executables.
+CMake builds 167 of the 357 distinct names, covering all 65 supported
+tools, 34 standard models, 64 optional contributed models and four test executables.
 `mp-ibc-dmrg` appeared in both `tools` and `experimental-tools`.
 
 | Old entry | Where to look today |
@@ -42,6 +42,7 @@ tools, 34 standard models, 64 optional contributed models and three test executa
 | `test` | The old target selected `alltests`. CMake's `test` runs CTest. Of the 73 names in `alltests`, only `testexponential` is registered there, as `linearalgebra.testexponential`. |
 | `testla`, `test_tensor` | These selected `linearalgebra_tests` and `tensor_tests` respectively. Neither group has a CMake target. |
 | `test-kondo-model` | CTest runs `test-kondo` as `models.kondo`. |
+| `test-trace-distance` | CTest runs `test-trace-distance` as `wavefunction.trace-distance`. |
 | `test-check-ortho` | The target still runs `wavefunction.check-ortho` with `test-check-ortho-fixtures` and `mp-check-ortho`. |
 | `test-integration` | The CMake target runs the [integration suites](../../tests/README.md). Use `scripts/mptk-test` for selected suites. |
 | `default`, `default-models`, `all-contrib` | Use `tools`, `models`, or `tools all-models` respectively. Enable `MPTK_BUILD_CONTRIB_MODELS` for the last case. |
@@ -231,7 +232,7 @@ Of the remaining entries in `experimental-tools` (line 217), only
 
 ## Other MP commands
 
-These names come from the individual tool rules (lines 475–599).
+These names come from the individual tool rules (lines 475–602).
 `mp-min-resid` is listed under utilities with the rest of `misc-progs`.
 
 ### In `mp/`

@@ -11,7 +11,7 @@ permissions:
 env:
   OPENBLAS_NUM_THREADS: '1'
   OMP_NUM_THREADS: '1'
-  CTEST_TARGETS: testexponential test-kondo test-check-ortho-fixtures mp-check-ortho
+  CTEST_TARGETS: testexponential test-kondo test-trace-distance test-check-ortho-fixtures mp-check-ortho
 
 jobs:
   build:
