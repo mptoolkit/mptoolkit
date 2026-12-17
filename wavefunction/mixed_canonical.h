@@ -33,8 +33,8 @@ struct MixedCanonicalOptions
    // amplitude cutoff on normalized centres, independent of Tolerance.
    double RankTolerance = 8 * std::numeric_limits<double>::epsilon();
    int History = 5;  // zero disables extrapolation
-   // Try an existing right boundary factor in the input basis. Use it
-   // only if it closes under the right sweep at the measured cell scale.
+   // Initial right factor in the input basis. Check the converged
+   // growth rate against the independent left iteration.
    std::optional<RealDiagonalOperator> RightBoundary;
 };
 
@@ -42,7 +42,7 @@ struct MixedCanonicalResult
 {
    InfiniteWavefunctionLeft Left;
    InfiniteWavefunctionRight Right;
-   int Sweeps = 0;  // larger of the two directional sweep counts
+   int Sweeps = 0;  // larger trial sweep count, excluding final reconstruction
    int MixedIterations = 0;
    double GaugeResidual = 0;
    double MixedResidual = 0;

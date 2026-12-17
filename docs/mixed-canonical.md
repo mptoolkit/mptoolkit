@@ -52,12 +52,19 @@ auto const& right = pair.Right;
   operator preserves the isometries and boundary Schmidt values.
 
 When the operator has a single scalar right boundary and the virtual basis
-is unchanged, the mixed routine tries the stored right Schmidt matrix as a
-boundary factor. It accepts the factor only if a full right sweep reproduces
-it and agrees with the left sweep on the cell amplitude. This can save many
-sweeps and preserves existing weights in simple cases such as an identity
-operator acting on two orthogonal product branches. If the trial fails
-the closure or scale check, the right solve starts from the identity.
+is unchanged, the mixed routine starts the right sweep with the stored
+Schmidt matrix. For a left-canonical input, the left factor is proportional
+to the identity and the right factor is $\Lambda$. After a local change the
+old $\Lambda$ can still give a useful first iterate. Even a nearly closed
+factor is refined, since a small residual can hide a poorly resolved weak
+direction. For an identity acting on two orthogonal product branches,
+starting from $\Lambda$ can preserve their relative weights.
+
+If the supplied factor has full support, the solver can continue from
+its first image. The independently computed left growth rate checks that the
+two iterations agree. If the seed is annihilated, fails to close with
+deficient support or converges to a different growth rate, the solver
+retries with a normalized identity within the same sweep budget.
 This does not specify a general rule for choosing a state from a degenerate
 dominant subspace.
 
@@ -126,23 +133,25 @@ difference on the left directly.
 
 ## Obtaining both isometries from the input
 
-1. Sweep from the left and from the right, starting with normalized identities
-   on the two boundary bases. At each site use a symmetry-resolved thin SVD
-   of the corresponding reshaped tensor to factor
+1. Sweep from the left and from the right. Start with a normalized identity
+   when no estimate is available. Factor the reshaped site tensors as
 
    $$
    L_{j-1} M_j^s = a_j A_j^s L_j,\qquad
    M_j^s R_j = b_j R_{j-1} B_j^s .
    $$
 
-   For an SVD $U D V^\dagger$ in a forward sweep, keep $U$ as the isometry
-   and pass $D V^\dagger$ along the cell. In a backward sweep, keep
-   $V^\dagger$ and pass $U D$. The positive scalars $a_j,b_j$ normalize
-   the factors in the Frobenius norm with the symmetry degrees included.
+   On an interior cut of a trial sweep, use thin QR going forward and
+   LQ going backward. Pass only the triangular factor, leaving $Q$
+   unconstructed. If $X=Q R$ then $X^\dagger X=R^\dagger R$, so the
+   next site sees the same incoming metric as with an SVD. The reverse
+   identity is $X X^\dagger=L L^\dagger$ for $X=LQ$. Neither Gram matrix
+   is formed. The positive scalars $a_j,b_j$ normalize the factors in the
+   Frobenius norm with the symmetry degrees included.
 
-2. At the last cut of each sweep take the polar isometry $U V^\dagger$.
-   The outgoing boundary factors are $V D V^\dagger$ and $U D U^\dagger$
-   respectively. Transport them by $\Delta_Q$ and $\Delta_{Q^\dagger}$,
+2. At the last cut of each trial sweep, a one-sided SVD gives the positive
+   factors $V D V^\dagger$ going forward and $U D U^\dagger$ going backward.
+   Transport them by $\Delta_Q$ and $\Delta_{Q^\dagger}$,
    then repeat until the factors close in the input bases. Check that
    $\sum_j\log a_j$ and $\sum_j\log b_j$ agree. Their mean gives the
    log amplitude per cell.
@@ -155,11 +164,23 @@ difference on the left directly.
    subdominant block. When two growth rates nearly coincide, consecutive
    changes in the factor can agree to roundoff. If the displacement itself
    remains measurable, try a bounded step in its direction and keep it only
-   if the residual improves. Near convergence, try a scalar extrapolation along
+   if the residual improves. In a slow iteration after the basis change,
+   cap the amplification of very small residuals to avoid magnifying
+   roundoff without limit. Near convergence, try a scalar extrapolation along
    the last change to reduce the residual further. For a poorly
-   conditioned boundary factor, repeat in its preliminary singular basis.
-   Applying the same unitary at both ends with the correct charge shift
-   preserves the cell and reduces cancellation in small rows or columns.
+   conditioned boundary factor $X=U d U^\dagger$, rotate both ends of the
+   cell by the same unitary with the appropriate charge shift. In the new
+   basis the initial estimate is $U^\dagger X U=d$. Take $d$ directly
+   from the decomposition to avoid cancellation. It approximates a gauge
+   factor. Its entries are Schmidt values only in a compatible canonical
+   gauge. If progress stalls away from closure, restart once from the
+   identity so slow directions can become visible again.
+
+   Finally, repeat a single sweep in each direction with full thin SVDs.
+   For $U D V^\dagger$, pass $D V^\dagger$ forward and $U D$ backward,
+   keeping weak rows or columns scaled separately. Retain $U$ or
+   $V^\dagger$ as the interior isometry and $U V^\dagger$ at the boundary.
+   Check closure again with the reconstructed tensors.
 
 3. The two factorizations imply
    $a_j A_j^s L_j R_j=b_j L_{j-1} R_{j-1} B_j^s$.
@@ -189,9 +210,9 @@ difference on the left directly.
 | --- | --- | --- |
 | `Tolerance` | $10^{-13}$ | Absolute residual budget for normalized tensors and discarded norm |
 | `RankTolerance` | $8\epsilon_{\rm double}$ | Retain normalized singular values strictly above this amplitude |
-| `MaxSweeps` | 512 | Limit per gauge direction and separately for the mixed iteration |
+| `MaxSweeps` | 512 | Trial sweep budget per direction, also used separately for the mixed iteration. Final reconstruction is separate |
 | `History` | 5 | Extrapolation history length. Zero disables extrapolation |
-| `RightBoundary` | unset | Optional right Schmidt matrix to test in the input basis |
+| `RightBoundary` | unset | Initial right Schmidt matrix in the input basis |
 
 A $10^{-14}$ amplitude can survive a $10^{-13}$ convergence tolerance.
 Setting `RankTolerance` to zero retains every positive computed singular
@@ -228,8 +249,10 @@ or an exhausted iteration budget raises an exception.
   thermodynamic limit, changing finite-ring amplitudes for such inputs.
 
 The [C++ regressions](../tests/helpers/test-mixed-canonical.cpp) cover
-known spectra, nonunitary gauges, finite-ring amplitudes and rejection
-paths. The [symmetry tests](../tests/helpers/mixed-canonical-symmetry.cpp)
-cover a shifted U(1) cell and SU(2) multiplets. The
+known spectra, stale boundaries, nonunitary gauges, extreme scales,
+finite-ring amplitudes and rejection paths. The
+[symmetry tests](../tests/helpers/mixed-canonical-symmetry.cpp) cover
+a shifted U(1) cell, SU(2) multiplets and the trial factorizations
+on irregular bases. The
 [CLI regression](../tests/suites/spinchain-mixed-canonical.yaml) checks
 the boundary coherence and the stored amplitude.

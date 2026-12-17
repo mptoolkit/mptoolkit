@@ -37,12 +37,27 @@ void require(bool ok, char const* message)
       throw std::runtime_error(message);
 }
 
+// A supplied boundary can be annihilated even when the cell is nonzero.
+struct EmptyFactor : std::runtime_error
+{
+   EmptyFactor() : std::runtime_error("Zero iMPS factor") {}
+};
+
+double inverse_scale(double n)
+{
+   if (n == 0)
+      throw EmptyFactor();
+   require(n > 0 && std::isfinite(n) && std::isfinite(1. / n), "Invalid iMPS factor scale");
+   return 1. / n;
+}
+
 struct Factors
 {
+   enum Vectors { Both, Left, Right };
    MatrixOperator U, Vh;
    RealDiagonalOperator D;
 
-   explicit Factors(MatrixOperator M)
+   explicit Factors(MatrixOperator M, Vectors vectors = Both)
    {
       // A missing but symmetry-allowed block is a zero map. Give the SVD
       // a dense zero block so its null-space columns are isometric too.
@@ -50,7 +65,12 @@ struct Factors
          for (int j = 0; j < M.Basis2().size(); ++j)
             if (M.Basis1()[i] == M.Basis2()[j] && !iterate_at(M.data(), i, j))
                M(i,j) = Block(M.Basis1().dim(i), M.Basis2().dim(j), 0.);
-      SingularValueDecomposition(M, U, D, Vh);
+      if (vectors == Left)
+         SingularValueDecompositionLeft(M, U, D);
+      else if (vectors == Right)
+         SingularValueDecompositionRight(M, D, Vh);
+      else
+         SingularValueDecomposition(M, U, D, Vh);
    }
 
    // Avoid squaring unscaled amplitudes, including the overall cell norm.
@@ -61,9 +81,7 @@ struct Factors
       for (int i = 0; i < D.Basis1().size(); ++i)
          for (int j = 0; j < D.Basis1().dim(i); ++j)
             scale = std::hypot(scale, std::sqrt(double(degree(D.Basis1()[i]))) * values(i,i)(j,j));
-      require(scale > 0 && std::isfinite(1. / scale) && std::isfinite(scale),
-              "Zero or nonfinite iMPS factor");
-      D *= 1. / scale;
+      D *= inverse_scale(scale);
       return std::log(scale);
    }
 
@@ -88,33 +106,66 @@ struct Sweep
    double LogScale = 0;
 };
 
-Sweep sweep(Sites const& raw, QuantumNumber const& q, MatrixOperator x, bool left)
+// Keep the usual fast norm in the ordinary range. If squaring entries
+// would overflow or underflow, accumulate directly in amplitude units.
+double normalize_triangular(MatrixOperator& x)
+{
+   double n = norm_frob(x);
+   if (!std::isfinite(n) || n < std::sqrt(std::numeric_limits<double>::min()))
+   {
+      n = 0;
+      for (auto i = iterate(x); i; ++i)
+         for (auto j = iterate(i); j; ++j)
+         {
+            double const weight = std::sqrt(double(degree(x.Basis1()[j.index1()])));
+            for (std::size_t k = 0; k < (*j).size1(); ++k)
+               for (std::size_t l = 0; l < (*j).size2(); ++l)
+                  n = std::hypot(n, weight * std::abs((*j)(k,l)));
+         }
+   }
+   x *= inverse_scale(n);
+   return std::log(n);
+}
+
+Sweep sweep(Sites const& raw, QuantumNumber const& q, MatrixOperator x, bool left,
+            bool materialize = false)
 {
    Sweep result;
    int const n = raw.size();
-   result.Isometries.resize(n);
+   if (materialize)
+      result.Isometries.resize(n);
    for (int step = 0; step < n; ++step)
    {
       int const j = left ? step : n-1-step;
       auto const& M = raw[j];
+      // In a trial only the outgoing factor matters. An inner change
+      // of isometry cancels at the next cut. No Q or Gram is needed.
+      if (!materialize && step + 1 < n)
+      {
+         x = left ? QR_FactorizeR(ReshapeBasis1(x * M)) : LQ_FactorizeL(ReshapeBasis2(M * x));
+         result.LogScale += normalize_triangular(x);
+         continue;
+      }
       if (left)
       {
          // x M = a A_L x', A_L is a column isometry on the supported space.
-         Factors f(ReshapeBasis1(x * M));
+         Factors f(ReshapeBasis1(x * M), materialize ? Factors::Both : Factors::Right);
          result.LogScale += f.normalize();
          // Carry D V^dagger through interior cuts. Keeping D on the
          // outside avoids burying small rows in a dense positive matrix.
          bool const seam = j == n-1;
-         result.Isometries[j] = ReshapeFromBasis1(seam ? f.U * f.Vh : f.U, M.LocalBasis(), x.Basis1());
+         if (materialize)
+            result.Isometries[j] = ReshapeFromBasis1(seam ? f.U * f.Vh : f.U, M.LocalBasis(), x.Basis1());
          x = seam ? f.positive_right() : f.D * f.Vh;
       }
       else
       {
          // M x = b x' A_R, A_R is a row isometry.
-         Factors f(ReshapeBasis2(M * x));
+         Factors f(ReshapeBasis2(M * x), materialize ? Factors::Both : Factors::Left);
          result.LogScale += f.normalize();
          bool const seam = j == 0;
-         result.Isometries[j] = ReshapeFromBasis2(seam ? f.U * f.Vh : f.Vh, M.LocalBasis(), x.Basis2());
+         if (materialize)
+            result.Isometries[j] = ReshapeFromBasis2(seam ? f.U * f.Vh : f.Vh, M.LocalBasis(), x.Basis2());
          x = seam ? f.positive_left() : f.U * f.D;
       }
    }
@@ -130,7 +181,8 @@ struct Sample
    MatrixOperator Image, Error;
 };
 
-MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history)
+MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history,
+                           bool slowConvergence)
 {
    MatrixOperator trial = now.Image;
    std::vector<Sample> basis;
@@ -160,8 +212,11 @@ MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history)
    // For almost equal growth rates the change in the residual can
    // round to zero while the residual itself still points reliably
    // forward. Try a bounded step, subject to the usual decrease check.
-   if (basis.empty() && residual > 1024 * std::numeric_limits<double>::epsilon())
-      trial = now.Image + (0.25 / residual) * now.Error;
+   // In the rotated basis a slow mode can persist below the threshold.
+   // Cap the amplification there instead of dividing by a tiny residual.
+   double const floor = 1024 * std::numeric_limits<double>::epsilon();
+   if (basis.empty() && (residual > floor || slowConvergence))
+      trial = now.Image + (0.25 / std::max(floor, residual)) * now.Error;
    // A large backward extrapolation can select a smaller growth rate
    // when two invariant blocks nearly tie. Keep short corrections for
    // oscillatory modes and redirect only large steps along the sweep.
@@ -169,7 +224,7 @@ MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history)
       trial = now.Image + (std::min(0.25, length) / residual) * now.Error;
    else if (length > 0.5)
       trial = now.Image + (0.5 / length) * delta;
-   Factors f(trial);
+   Factors f(trial, Factors::Left);
    f.normalize();
    return f.positive_left();
 }
@@ -197,15 +252,18 @@ Gauge refine(Sites const& raw, QuantumNumber const& q, bool left,
          break;
       auto const& x = gauge.Cell.Next;
       auto const r = x - gauge.Seed;
-      auto const z = sweep(raw, q, x, left).Next - x;
+      auto image = sweep(raw, q, x, left).Next;
+      auto const z = image - x;
       double const a = std::real(inner_prod(z, r)) / (n*n);
-      auto trial = x;
+      gauge.Steps += 2;
+      auto trial = std::move(image);
       if (a > 0 && a < 1. - 1E-6)
-         trial += (a / (1. - a)) * r;
-      trial = sweep(raw, q, trial, left).Next;
+      {
+         trial = sweep(raw, q, x + (a / (1. - a)) * r, left).Next;
+         ++gauge.Steps;
+      }
       auto cell = sweep(raw, q, trial, left);
       double const error = norm_frob(cell.Next - trial);
-      gauge.Steps += 3;
       if (!(error < n))
          break;
       gauge.Seed = std::move(trial);
@@ -216,10 +274,14 @@ Gauge refine(Sites const& raw, QuantumNumber const& q, bool left,
 }
 
 Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
-                    MixedCanonicalOptions const& options, bool preliminary)
+                    MixedCanonicalOptions const& options, bool preliminary,
+                    MatrixOperator const* initial = nullptr)
 {
    auto const& bond = left ? raw.front().Basis1() : raw.back().Basis2();
-   MatrixOperator seed = normalized(MatrixOperator::make_identity(bond));
+   auto identity = [&] { return normalized(MatrixOperator::make_identity(bond)); };
+   MatrixOperator seed = initial ? normalized(*initial) : identity();
+   double checkpoint = std::numeric_limits<double>::infinity();
+   int nextCheck = 1;
    std::deque<Sample> history;
    double previous = 0;
    MatrixOperator fallback;
@@ -230,7 +292,11 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       Sample now{cell.Next, cell.Next - seed};
       double const error = norm_frob(now.Error);
       require(std::isfinite(error), "Nonfinite iMPS gauge residual");
-      if (error <= options.Tolerance * 0.03)
+      // Large blocks can plateau a few ulps above the target. If an
+      // accelerated step no longer improves the residual, try the
+      // usual final refinement within the same closure tolerance.
+      bool const stalled = accelerated && error >= previous;
+      if (error <= options.Tolerance * 0.03 || (stalled && error <= options.Tolerance * 0.1))
          return refine(raw, q, left, options, {seed, std::move(cell), error, step});
       // A nearly singular boundary factor can stagnate in a dense
       // basis. Reorient the cut before demanding the final accuracy.
@@ -238,7 +304,23 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
          return {seed, std::move(cell), error, step};
       if (!preliminary && step >= 32 && error <= options.Tolerance * 0.1)
          return refine(raw, q, left, options, {seed, std::move(cell), error, step});
-      if (accelerated && error >= previous)
+      // A seed already near closure can leave too little signal in
+      // consecutive differences to accelerate a very slow direction.
+      // Restart at most once, within the same sweep budget.
+      if (initial && step >= nextCheck)
+      {
+         if (error >= checkpoint * 0.5 && error > options.Tolerance * 0.1)
+         {
+            initial = nullptr;
+            seed = identity();
+            history.clear();
+            accelerated = false;
+            continue;
+         }
+         checkpoint = error;
+         nextCheck = step + 12;
+      }
+      if (stalled)
       {
          seed = fallback;
          history.clear();
@@ -251,7 +333,8 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
          fallback = now.Image;
          previous = error;
          // Compare only positive, normalized factors after a full sweep.
-         seed = sweep(raw, q, extrapolate(now, history), left).Next;
+         bool const slow = !preliminary && step >= 32;
+         seed = sweep(raw, q, extrapolate(now, history, slow), left).Next;
          ++step;
       }
       else
@@ -266,14 +349,24 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    throw std::runtime_error(left ? "Left iMPS gauge did not converge" : "Right iMPS gauge did not converge");
 }
 
+// Reconstruct the isometries only once, using the original SVD sweep
+// to resolve weak rows and columns, and recheck the actual closure.
+void finish_gauge(Gauge& g, Sites const& raw, QuantumNumber const& q, bool left,
+                  MixedCanonicalOptions const& options)
+{
+   g.Cell = sweep(raw, q, g.Seed, left, true);
+   g.Error = norm_frob(g.Cell.Next - g.Seed);
+   require(g.Error <= options.Tolerance, "Reconstructed iMPS gauge did not close");
+}
+
 // Re-express the input at the seam in the singular basis of a first
 // estimate. This lets subsequent sweeps resolve a small row or column
 // directly instead of by cancellation between order-one entries.
 Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
-                  MixedCanonicalOptions options)
+                  MixedCanonicalOptions options, MatrixOperator const* initial = nullptr)
 {
-   auto first = iterate_gauge(raw, q, left, options, true);
-   Factors f(first.Seed);
+   auto first = iterate_gauge(raw, q, left, options, true, initial);
+   Factors f(first.Seed, Factors::Left);
    auto const& d = std::as_const(f.D);
    double smallest = 1, largest = 0;
    for (int i = 0; i < d.Basis1().size(); ++i)
@@ -282,8 +375,11 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
          smallest = std::min(smallest, d(i,i)(k,k));
          largest = std::max(largest, d(i,i)(k,k));
       }
-   if (first.Error <= options.Tolerance * 0.03 && smallest >= 1E-4 * largest)
+   if (first.Error <= options.Tolerance * 0.1 && smallest >= 1E-4 * largest)
+   {
+      finish_gauge(first, raw, q, left, options);
       return first;
+   }
    // Transport the same unitary to both cuts. Its action cancels in
    // the original cell, including in the presence of a charge shift.
    auto const& U = f.U;
@@ -293,7 +389,11 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    rotated.front() = herm(ul) * rotated.front();
    rotated.back() = rotated.back() * ur;
    options.MaxSweeps -= first.Steps;
-   auto g = iterate_gauge(rotated, q, left, options, false);
+   // The estimate is positive, so U^dagger Seed U = D. Use D directly
+   // to avoid cancellation in the smallest singular directions.
+   MatrixOperator warm = d;
+   auto g = iterate_gauge(rotated, q, left, options, false, &warm);
+   finish_gauge(g, rotated, q, left, options);
    g.Seed = (U * g.Seed) * herm(U);
    auto& A = g.Cell.Isometries;
    A.front() = ul * A.front();
@@ -309,7 +409,7 @@ bool same_scale(double x, double y, double tolerance)
 
 // A compatible Schmidt matrix can already be a fixed factor, e.g. after
 // an on-site unitary. Preserve its weights even when more than one fixed
-// point exists. A failed trial must not bias the general solve.
+// point exists. A stale boundary may omit the dominant sector entirely.
 Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
                   MixedCanonicalOptions const& options)
 {
@@ -319,16 +419,49 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
    auto const& D = *options.RightBoundary;
    if (D.Basis1() != raw.back().Basis2() || D.Basis2() != raw.back().Basis2())
       throw std::invalid_argument("Incompatible right boundary for mixed canonicalization");
-   auto seed = normalized(MatrixOperator(D));
-   auto cell = sweep(raw, q, seed, false);
-   double const error = norm_frob(cell.Next - seed);
-   if (error <= options.Tolerance * 0.03 && same_scale(logScale, cell.LogScale, options.Tolerance))
-      return {std::move(seed), std::move(cell), error, 1};
-
    auto remaining = options;
    --remaining.MaxSweeps;
+   auto seed = normalized(MatrixOperator(D));
+   Sweep cell;
+   try
+   {
+      cell = sweep(raw, q, seed, false);
+   }
+   catch (EmptyFactor const&)
+   {
+      auto result = solve_gauge(raw, q, false, remaining);
+      ++result.Steps;
+      return result;
+   }
+   double const error = norm_frob(cell.Next - seed);
+   if (error <= options.Tolerance * 0.03 && same_scale(logScale, cell.LogScale, options.Tolerance))
+   {
+      auto result = refine(raw, q, false, options, {std::move(seed), std::move(cell), error, 1});
+      finish_gauge(result, raw, q, false, options);
+      return result;
+   }
+
+   // A deficient seed can lie wholly in a transient sector. Only
+   // continue from a failed trial if the original factor spans the cut.
+   bool full = true;
+   for (int i = 0; full && i < D.Basis1().size(); ++i)
+   {
+      full = int(D(i,i).size1()) == D.Basis1().dim(i);
+      for (int k = 0; full && k < D.Basis1().dim(i); ++k)
+         full = D(i,i)(k,k) > 0;
+   }
+   if (full && error > options.Tolerance * 0.03)
+   {
+      auto warm = solve_gauge(raw, q, false, remaining, &cell.Next);
+      if (same_scale(logScale, warm.Cell.LogScale, options.Tolerance))
+      {
+         ++warm.Steps;
+         return warm;
+      }
+      remaining.MaxSweeps -= warm.Steps;
+   }
    auto result = solve_gauge(raw, q, false, remaining);
-   ++result.Steps;
+   result.Steps += options.MaxSweeps - remaining.MaxSweeps;
    return result;
 }
 

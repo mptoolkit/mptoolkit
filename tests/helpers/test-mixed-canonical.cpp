@@ -142,6 +142,19 @@ void test_dense_cell()
            "Dense periodic state changed");
 }
 
+void test_scaled_cell()
+{
+   // The product has unit amplitude, but squaring either triangular
+   // factor before normalization would overflow or underflow.
+   auto a = markov(0.4, 1., 0., 1E200);
+   auto b = markov(0.4, 1., 0., 1E-200);
+   a.push_back(b.get_front());
+   auto result = mixed_canonicalize(a, QuantumNumber(a.GetSymmetryList()));
+   auto const D = result.Left.lambda_r();
+   require(std::abs(D(0,0)(1,1) - 0.4) < 1E-13 &&
+           std::abs(result.Left.log_amplitude()) < 1E-12, "Scaled QR/LQ cell changed");
+}
+
 void test_right_boundary()
 {
    // Two orthogonal product branches with equal growth admit every
@@ -173,11 +186,34 @@ void test_right_boundary()
               "Nearly equal product branches retained the weaker branch");
    }
 
-   // The same boundary is inconsistent for a different state. It must
-   // be discarded before the unseeded right sweep.
+   // A nearby but stale factor should converge to the new weights.
    auto changed = mixed_canonicalize(markov(0.4, 1., 0., 1.), q, options);
    auto const lambda = changed.Left.lambda_r();
    require(std::abs(lambda(0,0)(1,1) - 0.4) < 1E-13, "Reused a stale boundary");
+
+   // A slow mode can have a small residual and a large relative error.
+   D(0,0)(0,0) = 1.;
+   D(0,0)(1,1) = 5E-13;
+   options.RightBoundary = D;
+   auto slow = mixed_canonicalize(markov(1E-12, 1E-3, 0., 1.), q, options);
+   auto const spectrum = slow.Left.lambda_r();
+   require(spectrum.Basis1().dim(0) == 2 && std::abs(spectrum(0,0)(1,1) - 1E-12) < 3E-15,
+           "Accepted a stale weak Schmidt direction");
+
+   // An exact fixed point of the right sweep may lie entirely in the
+   // losing block, or the operator may annihilate the seed.
+   D(0,0)(1,1) = 0.;
+   options.RightBoundary = D;
+   for (double factor : {0.99, 0.})
+   {
+      auto split = psi;
+      auto tensor = split.get_front();
+      tensor[0] *= factor;
+      split.set_front(tensor);
+      auto selected = mixed_canonicalize(split, q, options);
+      require(std::abs(trace(selected.Right[0][3]) - 1.) < 1E-13,
+              "A stale boundary hid the dominant block");
+   }
 }
 
 void test_support()
@@ -253,6 +289,9 @@ void test_neutral()
          check_markov(small, gap, {0.3, 0.7}, 2.);
    for (double angle : {0.3, 0.7, 1.2})
       check_markov(1E-12, 0.001, {0.3, 0.7}, 2., angle);
+   // Rotating the preliminary estimate can leave differences between
+   // consecutive updates too small for Anderson extrapolation.
+   check_markov(1E-10, 0.001, {0.3, 0.7}, 2., 0.766563146);
    check_markov(0., 1., {0.3, 0.7}, 2.);
    check_markov(1E-14, 1., {0., 0.}, 1.);
    check_markov(0.4, 1., {0.3, 0.7}, 1E-150);
@@ -268,6 +307,7 @@ int main()
       test_mixed_symmetry();
       test_neutral();
       test_dense_cell();
+      test_scaled_cell();
       test_right_boundary();
       test_support();
       test_rejection();
