@@ -25,6 +25,7 @@
 #include "tensor/tensor_eigen.h"
 #include "linearalgebra/eigen.h"
 #include "common/statistics.h"
+#include <stdexcept>
 
 std::complex<double> const I(0.0, 1.0);
 
@@ -57,16 +58,21 @@ iTDVP::iTDVP(InfiniteWavefunctionLeft const& Psi_, Hamiltonian const& Ham_, iTDV
    // Make sure that Psi and HamMPO have the same unit cell.
    PsiCanonical = Psi_;
    Canonicalized = true;
-   int UnitCellSize = statistics::lcm(PsiCanonical.size(), HamMPO.size());
+   if (PsiCanonical.empty() || HamMPO.size() == 0)
+      throw std::runtime_error("iTDVP requires nonempty wavefunction and Hamiltonian unit cells.");
+   int const UnitCellSize = statistics::lcm(PsiCanonical.size(), HamMPO.size());
 
    if (PsiCanonical.size() != UnitCellSize)
    {
       std::cout << "Warning: Extending wavefunction unit cell to " << UnitCellSize << " sites." << '\n';
       PsiCanonical = repeat(PsiCanonical, UnitCellSize / PsiCanonical.size());
-      Ham.set_size(UnitCellSize);
-      std::complex<double> dt = Comp.Beta.back()*Timestep;
-      HamMPO = Ham(Time-dt, dt);
    }
+
+   // The MPO may need extending even when the wavefunction already fits.
+   // Remember the common length for subsequent time-dependent evaluations.
+   Ham.set_size(UnitCellSize);
+   if (HamMPO.size() != UnitCellSize)
+      HamMPO = Ham(Time-dt, dt);
 
    QShift = PsiCanonical.qshift();
    LogAmplitude = PsiCanonical.log_amplitude();
