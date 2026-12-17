@@ -52,3 +52,19 @@ mixing to zero. It applies to the whole directive unless `xS` follows a
 target, in which case it applies only to the extra steps. For example,
 `10*2..40x2z` expands to `20 40 40z 40z`. Support for flags varies by
 program.
+
+## Truncation and expansion in `mp-dmrg`
+
+The current sweep's `-m` value limits how many states the SVD retains.
+Post-expansion adds directions for the next solve, so the environment can
+be larger than the retained basis. With RSVD, range finding or mixing, a
+bond that runs out of states can use the shortfall to grow toward the
+sweep target. A `z` taper reduces this growth target while leaving the SVD
+limit unchanged.
+
+When a positive `-r` cutoff discards weight, post-expansion skips both the
+shortfall and the advance increase for the next sweep. For example, with
+`-m 300x6 -r 1e-6 --post-factor 0.1`, a step that reaches the cutoff
+requests 30 extra states. The `--post-sector` minimum can add more, and
+the available space can limit how many are added. The log reports the
+retained and additional counts as `States` and `Extra`.

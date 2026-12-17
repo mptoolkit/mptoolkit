@@ -54,8 +54,8 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Targ
    StatesInfo States(MaxStates);
    TruncationInfo Info;
    auto Lambda = Left
-      ? TruncateExpandBasis1(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0),Target)
-      : TruncateExpandBasis2(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0),Target);
+      ? TruncateExpandBasis1(C,Env,H,Env,Algo,States,{Extra,0,Target},Info,OversamplingInfo(10,1.0))
+      : TruncateExpandBasis2(C,Env,H,Env,Algo,States,{Extra,0,Target},Info,OversamplingInfo(10,1.0));
    auto Basis = Left ? C.Basis1() : C.Basis2();
    auto Name = std::string(Left ? "left " : "right ")+Algo.Name()
       +" max="+std::to_string(MaxStates)+" target="+std::to_string(Target)+" extra="+std::to_string(Extra);

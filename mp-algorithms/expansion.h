@@ -68,17 +68,22 @@ struct OversamplingInfo
 
 std::ostream& operator<<(std::ostream& out, OversamplingInfo const& x);
 
-// For RSVD, range finding and mixing, a sweep can request an ExpansionTarget.
-// Add any shortfall after truncation to ExtraStates. The default (zero) leaves
-// adaptive solvers such as TDVP independent of the truncation ceiling.
-//
+// TDVP requests only the proportional and per-sector allowances. DMRG can
+// also grow towards a sweep target and prepare for the following sweep.
+struct PostExpansionRequest
+{
+   int ExtraStates;
+   int ExtraStatesPerSector;
+   int ExpansionTarget = 0;
+   int Increment = 0;
+};
+
 // Expand the Basis1 of C.
 // On exit, Result' * C' = C (up to truncation!), and C is right-orthogonal
 MatrixOperator
 TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
                      StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
-                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
-                     OversamplingInfo Oversampling, int ExpansionTarget = 0);
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling);
 
 
 // Apply subspace expansion / truncation on the right (C.Basis2()).
@@ -86,8 +91,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
 MatrixOperator
 TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
                      StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
-                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
-                     OversamplingInfo Oversampling, int ExpansionTarget = 0);
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling);
 
 // Pre-expand Basis 2 of C, by adding vectors to the right-ortho Basis1() of R.
 // Returns the expansion vectors in the basis of R.

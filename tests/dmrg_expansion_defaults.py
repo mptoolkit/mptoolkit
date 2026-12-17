@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the effective DMRG expansion defaults and explicit overrides."""
+"""Check DMRG expansion settings and the growth of the environment basis."""
 
 import argparse
 import os
@@ -44,15 +44,43 @@ class ExpansionDefaults(unittest.TestCase):
     def test_default_post_factor(self):
         self.check_settings(self.dmrg(), "post", "rsvd", "0.1", 1)
 
+    def sweep_counts(self, schedule, *options):
+        self.serial += 1
+        state = f"psi-{self.serial}"
+        self.run_tool(ARGS.construct, "-l", "lat", "-o", state, "--finite",
+                      ":".join(["0.5:-0.5"] * 8))
+        output = self.run_tool(ARGS.dmrg, "-w", state, "-H", "lat:H_J1", "-m", schedule,
+                               "--pre", "none", "--post-factor", "0.1", "--post-sector", "0", *options)
+        rows = re.findall(r"^Sweep=(\d+) .* States=(\d+) Extra=(\d+) Truncrror=(\S+)", output, re.MULTILINE)
+        self.assertTrue(rows, output)
+        return [(int(s), int(k), int(x), float(err)) for s, k, x, err in rows]
+
     def test_sweep_target_drives_growth_in_both_directions(self):
-        self.run_tool(ARGS.construct, "-l", "lat", "-o", "psi", "--finite",
-                      ":".join(["0.5:-0.5"] * 4))
-        output = self.run_tool(ARGS.dmrg, "-w", "psi", "-H", "lat:H_J1", "-m", "8x2",
-                               "--pre", "none", "--post-factor", "0.1", "--post-sector", "0")
         # The factor alone requests ceil(0.1 * 8) = 1 extra state. Both sweeps
         # should also use the shortfall from the scheduled bond dimension.
-        rows = re.findall(r"^Sweep=(\d+) .* Extra=(\d+)", output, re.MULTILINE)
-        self.assertEqual({int(sweep) for sweep, extra in rows if int(extra) > 1}, {1, 2}, output)
+        rows = self.sweep_counts("8x2")
+        self.assertEqual({s for s, _, x, _ in rows if x > 1}, {1, 2}, rows)
+
+    def test_cutoff_limits_growth_even_before_a_schedule_increase(self):
+        for algorithm in ("rsvd", "range", "mixing"):
+            with self.subTest(algorithm=algorithm):
+                rows = self.sweep_counts("20x3,40", "-r", "1e-4", "--post", algorithm)
+                # A small bond that exhausted its spectrum can still grow.
+                self.assertTrue(any(s == 2 and err == 0 and x > 2 for s, _, x, err in rows))
+                # Once the cutoff discards weight, only ceil(0.1 * m) remains.
+                for sweep, allowance in ((3, 2), (4, 4)):
+                    extras = [x for s, _, x, err in rows if s == sweep and 0 < err <= 1e-4]
+                    self.assertTrue(extras, rows)
+                    self.assertEqual(max(extras), allowance, rows)
+
+    def test_taper_scales_the_target_without_changing_truncation(self):
+        rows = self.sweep_counts("8x2,8x2z")
+        # The half-weight sweep can keep eight, but only fills a shortfall
+        # to four in addition to its one proportional extra state.
+        half = [(k, x) for s, k, x, _ in rows if s == 3]
+        self.assertTrue(any(k > 4 for k, _ in half))
+        self.assertTrue(all(x <= 1 + max(4 - k, 0) for k, x in half), half)
+        self.assertEqual({x for s, _, x, _ in rows if s == 4}, {0})
 
     def test_algorithm_sector_defaults(self):
         for algorithm, sector in (("fullsvd", 1), ("rsvd", 1), ("range", 0), ("random", 0)):
