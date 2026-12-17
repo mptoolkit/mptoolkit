@@ -40,7 +40,8 @@ Dense Reduced(SiteOperator const& Op)
    Dense M(Op.Basis().size(), Op.Basis().size(), 0.0);
    for (unsigned i = 0; i < size1(M); ++i)
       for (unsigned j = 0; j < size2(M); ++j)
-         M(i,j) = Op(i,j);
+         if (is_transform_target(Op.Basis().qn(j), Op.TransformsAs(), Op.Basis().qn(i)))
+            M(i,j) = Op(i,j);
    return M;
 }
 
