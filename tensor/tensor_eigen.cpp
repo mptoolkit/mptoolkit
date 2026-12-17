@@ -202,109 +202,91 @@ InvertIrregularHPD(IrredTensor<LinearAlgebra::Matrix<std::complex<double> >, Vec
    x = UnregularizeBasis12(R, x, R);
 }
 
-void
-SingularValueDecompositionRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                  VectorBasis, VectorBasis> const& m,
-                                  IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                  VectorBasis, VectorBasis>& U,
-                                  IrredTensor<LinearAlgebra::DiagonalMatrix<double>,
-                                  VectorBasis, VectorBasis, DiagonalStructure>& D,
-                                     IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                                 VectorBasis, VectorBasis>& Vh)
+namespace
 {
-   typedef IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-      VectorBasis, VectorBasis> IrredT;
-   typedef IrredTensor<LinearAlgebra::DiagonalMatrix<double>,
-      VectorBasis, VectorBasis, DiagonalStructure> DiagonalT;
+using ComplexTensor = IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>;
+using DiagonalTensor = IrredTensor<LinearAlgebra::DiagonalMatrix<double>, VectorBasis, VectorBasis, DiagonalStructure>;
+
+// A null output omits that set of singular vectors, including in LAPACK.
+void
+ThinSVDRegular(ComplexTensor const& m, ComplexTensor* U, DiagonalTensor& D, ComplexTensor* Vh)
+{
+   DEBUG_CHECK(U || Vh);
    DEBUG_CHECK(is_scalar(m.TransformsAs()));
-   DEBUG_CHECK(is_regular_basis(m.Basis1()))(m.Basis1());
-   DEBUG_CHECK(is_regular_basis(m.Basis2()))(m.Basis2());
-   // make the basis for the D matrix
-   std::vector<int> BasisMap(m.Basis1().size(), 0);
-   VectorBasis DBasis(m.GetSymmetryList());
-   for (unsigned i = 0; i < m.Basis1().size(); ++i)
-   {
-      for (unsigned j = 0; j < m.Basis2().size(); ++j)
-      {
-         if (m.Basis1()[i] != m.Basis2()[j])
-            continue;
+   auto [basis, rows, cols] = MakeMinimalBasis(m.Basis1(), m.Basis2());
+   if (U)
+      *U = ComplexTensor(m.Basis1(), basis);
+   D = DiagonalTensor(basis, basis);
+   if (Vh)
+      *Vh = ComplexTensor(basis, m.Basis2());
 
-         BasisMap[i] = DBasis.size();
-         DBasis.push_back(m.Basis1()[i], std::min(m.Basis1().dim(i), m.Basis2().dim(j)));
-      }
+   for (int i = 0; i < m.Basis1().size(); ++i)
+   {
+      int const k = rows[i];
+      if (k < 0)
+         continue;
+      int const j = m.Basis2().find_first(m.Basis1()[i]);
+      DEBUG_CHECK_EQUAL(k, cols[j]);
+      auto block = iterate_at(m.data(), i, j);
+      if (!block)
+         continue;
+
+      LinearAlgebra::Vector<double> values;
+      if (U && Vh)
+         LinearAlgebra::SingularValueDecomposition(*block, (*U)(i,k), values, (*Vh)(k,j));
+      else if (U)
+         LinearAlgebra::SingularValueDecompositionLeft(*block, (*U)(i,k), values);
+      else
+         LinearAlgebra::SingularValueDecompositionRight(*block, values, (*Vh)(k,j));
+      set_element(D, k, k, LinearAlgebra::DiagonalMatrix<double>(values));
    }
 
-   U = IrredT(m.Basis1(), DBasis);
-   D = DiagonalT(DBasis, DBasis);
-   Vh = IrredT(DBasis, m.Basis2());
-
-   for (unsigned i = 0; i < m.Basis1().size(); ++i)
-   {
-      for (unsigned j = 0; j < m.Basis2().size(); ++j)
-      {
-         if (m.Basis1()[i] != m.Basis2()[j])
-            continue;
-
-         if (!iterate_at(m.data(), i, j))
-            continue;
-         set_element(U.data(), i,BasisMap[i], LinearAlgebra::Matrix<std::complex<double> >());
-         set_element(Vh.data(), BasisMap[i], j, LinearAlgebra::Matrix<std::complex<double> >());
-         LinearAlgebra::Vector<double> Dvec;
-         LinearAlgebra::SingularValueDecomposition(m(i,j),
-                                                   U(i,BasisMap[i]),
-                                                   Dvec,
-                                                   Vh(BasisMap[i], j));
-         set_element(D, BasisMap[i], BasisMap[i], LinearAlgebra::DiagonalMatrix<double>(Dvec));
-      }
-   }
-
-   U.debug_check_structure();
+   if (U)
+      U->debug_check_structure();
    D.debug_check_structure();
-   Vh.debug_check_structure();
+   if (Vh)
+      Vh->debug_check_structure();
 }
 
 void
-SingularValueDecompositionRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                  VectorBasis, VectorBasis> const& m,
-                                  IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                  VectorBasis, VectorBasis>& U,
-                                  IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                              VectorBasis, VectorBasis>& D,
-                                     IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                                 VectorBasis, VectorBasis>& Vh)
+ThinSVD(ComplexTensor const& m, ComplexTensor* U, DiagonalTensor& D, ComplexTensor* Vh)
 {
-   IrredTensor<LinearAlgebra::DiagonalMatrix<double>, VectorBasis, VectorBasis, DiagonalStructure> Temp;
-   SingularValueDecompositionRegular(m, U, Temp, Vh);
+   if (is_regular_basis(m.Basis1()) && is_regular_basis(m.Basis2()))
+      return ThinSVDRegular(m, U, D, Vh);
+
+   Regularizer R1(m.Basis1()), R2(m.Basis2());
+   ThinSVDRegular(RegularizeBasis12(R1, m, R2), U, D, Vh);
+   if (U)
+      *U = UnregularizeBasis1(R1, *U);
+   if (Vh)
+      *Vh = UnregularizeBasis2(*Vh, R2);
+}
+} // namespace
+
+void
+SingularValueDecompositionRegular(ComplexTensor const& m, ComplexTensor& U, ComplexTensor& D, ComplexTensor& Vh)
+{
+   DiagonalTensor Temp;
+   ThinSVDRegular(m, &U, Temp, &Vh);
    D = Temp;
 }
 
 void
-SingularValueDecomposition(IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                       VectorBasis, VectorBasis> const& m,
-                           IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                       VectorBasis, VectorBasis>& U,
-                           IrredTensor<LinearAlgebra::DiagonalMatrix<double>,
-                           VectorBasis, VectorBasis, DiagonalStructure>& D,
-                           IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                           VectorBasis, VectorBasis>& Vh)
+SingularValueDecomposition(ComplexTensor const& m, ComplexTensor& U, DiagonalTensor& D, ComplexTensor& Vh)
 {
-   typedef IrredTensor<LinearAlgebra::Matrix<std::complex<double> >,
-                                       VectorBasis, VectorBasis> MatrixOperator;
+   ThinSVD(m, &U, D, &Vh);
+}
 
-   // If the basis is already regular, don't bother with the extra work
-   if (is_regular_basis(m.Basis1()) && is_regular_basis(m.Basis2()))
-   {
-      SingularValueDecompositionRegular(m, U, D, Vh);
-      return;
-   }
-   // else
+void
+SingularValueDecompositionLeft(ComplexTensor const& m, ComplexTensor& U, DiagonalTensor& D)
+{
+   ThinSVD(m, &U, D, nullptr);
+}
 
-   Regularizer R1(m.Basis1());
-   Regularizer R2(m.Basis2());
-
-   SingularValueDecompositionRegular(RegularizeBasis12(R1, m, R2), U, D, Vh);
-   U = UnregularizeBasis1(R1, U);
-   Vh = UnregularizeBasis2(Vh, R2);
+void
+SingularValueDecompositionRight(ComplexTensor const& m, DiagonalTensor& D, ComplexTensor& Vh)
+{
+   ThinSVD(m, nullptr, D, &Vh);
 }
 
 void
@@ -923,17 +905,20 @@ QR_FactorizeFull(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vector
 
 std::pair<IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>,
          IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>>
-QR_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m)
+QR_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m,
+                    bool computeQ = true)
 {
    CHECK(is_scalar(m.TransformsAs()));
    DEBUG_CHECK(is_regular_basis(m.Basis1()));
    DEBUG_CHECK(is_regular_basis(m.Basis2()));
 
-   // Make a basis for L.Basis2() and Q.Basis1().
+   // Make a basis for Q.Basis2() and R.Basis1().
    std::vector<int> B1Index, B2Index;
    VectorBasis B3;
    std::tie(B3, B1Index, B2Index) = MakeMinimalBasis(m.Basis1(), m.Basis2());
-   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> Q(m.Basis1(), B3);
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> Q;
+   if (computeQ)
+      Q = decltype(Q)(m.Basis1(), B3);
    IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> R(B3, m.Basis2());
 
    for (int i = 0; i < m.Basis1().size(); ++i)
@@ -950,13 +935,14 @@ QR_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vec
       if (!I)
       {
          // the component is zero.  We set the corresponding Q matrix to a random unitary
-         Q(i,k) = LinearAlgebra::random_unitary<std::complex<double>>(m.Basis1().dim(i), B3.dim(k));
+         if (computeQ)
+            Q(i,k) = LinearAlgebra::random_unitary<std::complex<double>>(m.Basis1().dim(i), B3.dim(k));
          R(k,j) = LinearAlgebra::Matrix<std::complex<double>>(B3.dim(k), m.Basis2().dim(j), 0.0);
       }
-      else
-      {
+      else if (computeQ)
          std::tie(Q(i,k), R(k,j)) = QR_FactorizeThin(std::move(*I));
-      }
+      else
+         R(k,j) = LinearAlgebra::QR_FactorizeR(std::move(*I));
    }
    return std::make_pair(std::move(Q), std::move(R));
 }
@@ -978,6 +964,17 @@ QR_Factorize(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasi
    QR.first = UnregularizeBasis1(R1, QR.first);
    QR.second = UnregularizeBasis2(QR.second, R2);
    return QR;
+}
+
+IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>
+QR_FactorizeR(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m)
+{
+   if (is_regular_basis(m.Basis1()) && is_regular_basis(m.Basis2()))
+      return QR_FactorizeRegular(std::move(m), false).second;
+
+   Regularizer R1(m.Basis1()), R2(m.Basis2());
+   auto QR = QR_FactorizeRegular(RegularizeBasis12(R1, m, R2), false);
+   return UnregularizeBasis2(QR.second, R2);
 }
 
 //
@@ -1040,7 +1037,8 @@ LQ_FactorizeFull(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vector
 
 std::pair<IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>,
          IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>>
-LQ_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m)
+LQ_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m,
+                    bool computeQ = true)
 {
    CHECK(is_scalar(m.TransformsAs()));
    DEBUG_CHECK(is_regular_basis(m.Basis1()));
@@ -1051,7 +1049,9 @@ LQ_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vec
    VectorBasis B3;
    std::tie(B3, B1Index, B2Index) = MakeMinimalBasis(m.Basis1(), m.Basis2());
    IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> L(m.Basis1(), B3);
-   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> Q(B3, m.Basis2());
+   IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> Q;
+   if (computeQ)
+      Q = decltype(Q)(B3, m.Basis2());
 
    for (int i = 0; i < m.Basis1().size(); ++i)
    {
@@ -1068,12 +1068,13 @@ LQ_FactorizeRegular(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, Vec
       {
          // the component is zero.  We set the corresponding Q matrix to a random unitary
          L(i,k) = LinearAlgebra::Matrix<std::complex<double>>(m.Basis1().dim(i), B3.dim(k), 0.0);
-         Q(k,j) = LinearAlgebra::random_unitary<std::complex<double>>(B3.dim(k), m.Basis2().dim(j));
+         if (computeQ)
+            Q(k,j) = LinearAlgebra::random_unitary<std::complex<double>>(B3.dim(k), m.Basis2().dim(j));
       }
-      else
-      {
+      else if (computeQ)
          std::tie(L(i,k), Q(k,j)) = LQ_FactorizeThin(std::move(*I));
-      }
+      else
+         L(i,k) = LinearAlgebra::LQ_FactorizeL(std::move(*I));
    }
    return std::make_pair(std::move(L), std::move(Q));
 }
@@ -1095,6 +1096,17 @@ LQ_Factorize(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasi
    LQ.first = UnregularizeBasis1(R1, LQ.first);
    LQ.second = UnregularizeBasis2(LQ.second, R2);
    return LQ;
+}
+
+IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis>
+LQ_FactorizeL(IrredTensor<LinearAlgebra::Matrix<std::complex<double>>, VectorBasis, VectorBasis> m)
+{
+   if (is_regular_basis(m.Basis1()) && is_regular_basis(m.Basis2()))
+      return LQ_FactorizeRegular(std::move(m), false).first;
+
+   Regularizer R1(m.Basis1()), R2(m.Basis2());
+   auto LQ = LQ_FactorizeRegular(RegularizeBasis12(R1, m, R2), false);
+   return UnregularizeBasis1(R1, LQ.first);
 }
 
 IrredTensor<LinearAlgebra::Matrix<std::complex<double> >, VectorBasis, VectorBasis>

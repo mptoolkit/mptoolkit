@@ -833,23 +833,26 @@ QR_Factorize(Matrix<double> M)
    }
    return std::make_pair(std::move(Q), std::move(M));
 }
-std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
-QR_FactorizeThin(Matrix<std::complex<double>> M)
+
+static std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
+QR_FactorizeThinImpl(Matrix<std::complex<double>> M, bool computeQ)
 {
    int s1 = size1(M);
    int s2 = size2(M);
    int sz = std::min(s1, s2);
+   Matrix<std::complex<double>> Q;
    if (sz == 0)
    {
-      return std::make_pair(Matrix<std::complex<double>>(s1,s2,0.0), Matrix<std::complex<double>>(s2,s2,0.0));
+      return {Matrix<std::complex<double>>(s1, sz), Matrix<std::complex<double>>(sz, s2)};
    }
    Vector<std::complex<double>> Tau(sz);
    Private::LQ_Factorize(size2(M), size1(M), LinearAlgebra::data(M), stride1(M), LinearAlgebra::data(Tau));
 
-   // Convert the product of elementary reflectors into the Q matrix, as an s1*sz matrix
-   Matrix<std::complex<double>> Q = M(LinearAlgebra::range(0,s1), LinearAlgebra::range(0,sz));
-
-   Private::LQ_Construct(sz, s1, sz, LinearAlgebra::data(Q), stride1(Q), LinearAlgebra::data(Tau));
+   if (computeQ)
+   {
+      Q = M(LinearAlgebra::range(0,s1), LinearAlgebra::range(0,sz));
+      Private::LQ_Construct(sz, s1, sz, LinearAlgebra::data(Q), stride1(Q), LinearAlgebra::data(Tau));
+   }
 
    // Copy the upper-triangular parts of M into R (new matrix, since it is a different size)
    Matrix<std::complex<double>> R(sz, s2, 0.0);
@@ -861,6 +864,18 @@ QR_FactorizeThin(Matrix<std::complex<double>> M)
       }
    }
    return std::make_pair(std::move(Q), std::move(R));
+}
+
+std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
+QR_FactorizeThin(Matrix<std::complex<double>> M)
+{
+   return QR_FactorizeThinImpl(std::move(M), true);
+}
+
+Matrix<std::complex<double>>
+QR_FactorizeR(Matrix<std::complex<double>> M)
+{
+   return QR_FactorizeThinImpl(std::move(M), false).second;
 }
 
 std::pair<Matrix<double>, Matrix<double>>
@@ -951,22 +966,26 @@ LQ_Factorize(Matrix<double> M)
    }
    return std::make_pair(std::move(M), std::move(Q));
 }
-std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
-LQ_FactorizeThin(Matrix<std::complex<double>> M)
+
+static std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
+LQ_FactorizeThinImpl(Matrix<std::complex<double>> M, bool computeQ)
 {
    int s1 = size1(M);
    int s2 = size2(M);
    int sz = std::min(s1, s2);
+   Matrix<std::complex<double>> Q;
    if (sz == 0)
    {
-      return std::make_pair(Matrix<std::complex<double>>(s1,s2,0.0), Matrix<std::complex<double>>(s2,s2,0.0));
+      return {Matrix<std::complex<double>>(s1, sz), Matrix<std::complex<double>>(sz, s2)};
    }
    Vector<std::complex<double>> Tau(sz);
    Private::QR_Factorize(size2(M), size1(M), LinearAlgebra::data(M), stride1(M), LinearAlgebra::data(Tau));
 
-   // Convert the product of elementary reflectors into the Q matrix, as an s1*sz matrix
-   Matrix<std::complex<double>> Q = M(LinearAlgebra::range(0,sz), LinearAlgebra::range(0,s2));
-   Private::QR_Construct(s2, sz, sz, LinearAlgebra::data(Q), stride1(Q), LinearAlgebra::data(Tau));
+   if (computeQ)
+   {
+      Q = M(LinearAlgebra::range(0,sz), LinearAlgebra::range(0,s2));
+      Private::QR_Construct(s2, sz, sz, LinearAlgebra::data(Q), stride1(Q), LinearAlgebra::data(Tau));
+   }
 
    // Copy the lower-triangular parts of M into L (new matrix, since it is a different size)
    Matrix<std::complex<double>> L(s1, sz, 0.0);
@@ -979,6 +998,18 @@ LQ_FactorizeThin(Matrix<std::complex<double>> M)
       }
    }
    return std::make_pair(std::move(L), std::move(Q));
+}
+
+std::pair<Matrix<std::complex<double>>, Matrix<std::complex<double>>>
+LQ_FactorizeThin(Matrix<std::complex<double>> M)
+{
+   return LQ_FactorizeThinImpl(std::move(M), true);
+}
+
+Matrix<std::complex<double>>
+LQ_FactorizeL(Matrix<std::complex<double>> M)
+{
+   return LQ_FactorizeThinImpl(std::move(M), false).first;
 }
 
 std::pair<Matrix<double>, Matrix<double>>

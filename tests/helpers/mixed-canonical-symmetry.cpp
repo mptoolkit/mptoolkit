@@ -11,6 +11,7 @@
 //----------------------------------------------------------------------------
 
 #include "wavefunction/mixed_canonical.h"
+#include "tensor/tensor_eigen.h"
 #include <cmath>
 #include <complex>
 #include <initializer_list>
@@ -129,6 +130,42 @@ void shifted_dimer(double tiny)
       spectrum(M.lambda_r(), {{minus, 0.8}, {zero, 0.6}, {one, tiny}});
 }
 
+// Both orientations have rectangular blocks, repeated charges and an
+// allowed but missing block. Compare the trial factors through their
+// Gram matrices, independently of the isometry or singular-vector gauge.
+void test_trial_factors()
+{
+   SymmetryList sym("S:SU(2)");
+   QuantumNumber zero(sym), half(sym, "1/2"), one(sym, "1");
+   VectorBasis x(sym), y(sym);
+   x.push_back(zero, 2);
+   x.push_back(half, 1);
+   x.push_back(zero, 1);
+   x.push_back(one, 1);
+   y.push_back(half, 2);
+   y.push_back(one, 2);
+   y.push_back(zero, 1);
+   y.push_back(half, 1);
+   MatrixOperator M(x, y);
+   M(0,2) = Block(2, 1, Complex(0.2, 0.3));
+   M(2,2) = Block(1, 1, 0.4);
+   M(1,0) = Block(1, 2, Complex(0.1, -0.2));
+   M(1,3) = Block(1, 1, 0.5);
+   auto R = QR_FactorizeR(M);
+   auto L = LQ_FactorizeL(M);
+   require(norm_frob(herm(M)*M - herm(R)*R) < Tol, "Wrong trial QR factor");
+   require(norm_frob(M*herm(M) - L*herm(L)) < Tol, "Wrong trial LQ factor");
+
+   M(3,1) = Block(1, 2, 0.);
+   MatrixOperator U, Vh;
+   RealDiagonalOperator D, E;
+   SingularValueDecompositionLeft(M, U, D);
+   SingularValueDecompositionRight(M, E, Vh);
+   MatrixOperator A = U * D, B = E * Vh;
+   require(norm_frob(M*herm(M) - A*herm(A)) < Tol, "Wrong left singular subspace");
+   require(norm_frob(herm(M)*M - herm(B)*B) < Tol, "Wrong right singular subspace");
+}
+
 void spin_examples()
 {
    SymmetryList sym("S:SU(2)");
@@ -161,6 +198,7 @@ void spin_examples()
 
 void test_mixed_symmetry()
 {
+   test_trial_factors();
    shifted_dimer(0.);
    shifted_dimer(1e-12);
    spin_examples();
