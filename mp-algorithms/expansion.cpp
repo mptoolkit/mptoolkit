@@ -345,7 +345,7 @@ PostExpansionRequest::Count(StatesInfo const& States, TruncationInfo const& Info
 
    int Extra = ExtraStates + Increment;
    // RSVD, range finding and mixing use a thin SVD and can grow into the shortfall.
-   if (!FullBasis && (Extra > 0 || States.KeepZeroEigenvalues()))
+   if (!FullBasis && Extra > 0)
       Extra += std::max(ExpansionTarget - Info.KeptStates(), 0);
    return Extra;
 }
@@ -374,7 +374,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
    // Reshape C to m x dm
    MatrixOperator CMat = ReshapeBasis2(C);
 
-   // Skip expansion at zero budget, except when asked to keep zero eigenvalues.
+   // A full SVD may still be needed to retain zero eigenvalues at zero expansion.
    if (Request.ExtraStates + Request.Increment <= 0
        && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
       Algo = PostExpansionAlgorithm::NoExpansion;
@@ -388,7 +388,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
 
    int ExtraStates = Request.Count(States, Info, FullBasis);
    int ExtraStatesPerSector = Request.ExtraStatesPerSector;
-   if (Algo == PostExpansionAlgorithm::NoExpansion || (ExtraStates <= 0 && !States.KeepZeroEigenvalues()))
+   if (Algo == PostExpansionAlgorithm::NoExpansion || ExtraStates <= 0)
    {
       Info.ExtraStates_ = 0;
    }
@@ -539,7 +539,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
    // Reshape C to dm x m
    MatrixOperator CMat = ReshapeBasis1(C);
 
-   // Skip expansion at zero budget, except when asked to keep zero eigenvalues.
+   // A full SVD may still be needed to retain zero eigenvalues at zero expansion.
    if (Request.ExtraStates + Request.Increment <= 0
        && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
       Algo = PostExpansionAlgorithm::NoExpansion;
@@ -553,7 +553,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
 
    int ExtraStates = Request.Count(States, Info, FullBasis);
    int ExtraStatesPerSector = Request.ExtraStatesPerSector;
-   if (Algo == PostExpansionAlgorithm::NoExpansion || (ExtraStates <= 0 && !States.KeepZeroEigenvalues()))
+   if (Algo == PostExpansionAlgorithm::NoExpansion || ExtraStates <= 0)
    {
       Info.ExtraStates_ = 0;
    }

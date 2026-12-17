@@ -44,6 +44,16 @@ class ExpansionDefaults(unittest.TestCase):
     def test_default_post_factor(self):
         self.check_settings(self.dmrg(), "post", "rsvd", "0.1", 1)
 
+    def test_keeping_zero_eigenvalues_does_not_enable_expansion(self):
+        for algorithm in ("rsvd", "range", "mixing", "fullsvd", "random"):
+            with self.subTest(algorithm=algorithm):
+                output = self.dmrg("-r", "-1", "-d", "-1", "--post", algorithm,
+                                   "--post-factor", "0", "--post-sector", "1")
+                rows = re.findall(r"^Sweep=\d+ .* States=(\d+) Extra=(\d+)", output, re.MULTILINE)
+                self.assertEqual({int(extra) for _, extra in rows}, {0}, output)
+                if algorithm == "fullsvd":
+                    self.assertTrue(any(int(kept) > 1 for kept, _ in rows), output)
+
     def sweep_counts(self, schedule, *options):
         self.serial += 1
         state = f"psi-{self.serial}"
