@@ -647,6 +647,9 @@ mptk_set_runtime_output(testexponential tests)
 add_test(NAME linearalgebra.testexponential COMMAND testexponential)
 set_tests_properties(linearalgebra.testexponential PROPERTIES TIMEOUT 30)
 
+mptk_add_executable(test-operator-prod-inner tests/test-operator-prod-inner.cpp tests)
+add_test(NAME mpo.operator-prod-inner COMMAND test-operator-prod-inner)
+
 mptk_add_executable(test-expansion tests/test-expansion.cpp tests)
 add_test(NAME algorithms.expansion-oversampling COMMAND test-expansion oversampling)
 add_test(NAME algorithms.expansion-growth COMMAND test-expansion growth)
