@@ -2,6 +2,7 @@
 // Distributed under the GNU General Public License, version 3 or later.
 #include "mp-algorithms/expansion.h"
 #include "mp-algorithms/stateslist.h"
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -68,6 +69,65 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Targ
    require(norm_frob(Gram-MatrixOperator::make_identity(Basis)) < 1e-12,Name+" orthonormal expanded basis");
 }
 
+void mixing_channel_test()
+{
+   auto P = null_basis(3), B = null_basis(5);
+   VectorBasis V(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   auto I = MatrixOperator::make_identity(V);
+   StateComponent C(P,V,V), E(B,V,V), F(B,V,V);
+   C[0] = I;
+   E[0] = E[1] = E[2] = E[3] = F[4] = I;
+
+   // A Hermitian interaction can have individual MPO channels that are
+   // neither Hermitian nor paired. The left partners of these three are
+   // A, A^dagger and 2I-A, with A = 2|1><0|. All have expectation one
+   // in |+> = (|0>+|1>)/sqrt(2), giving the environment E above.
+   OperatorComponent H(P,B,B);
+   SimpleOperator Raise(P,P), Lower(P,P), X(P,P);
+   Raise(1,0) = Lower(0,1) = X(0,2) = X(2,0) = 1.;
+   H(0,0) = H(4,4) = SimpleOperator::make_identity(P);
+   H(1,4) = Raise + X;
+   H(2,4) = Lower;
+   H(3,4) = X;
+
+   // On |0>, the channels give |1>+|2>, zero and |2>. Their Gram
+   // matrix on the complement is [[1,1],[1,2]]. Oversample to span
+   // both directions, then keep just the leading eigenvector.
+   TruncationInfo Info;
+   TruncateExpandBasis1(C,E,H,F,PostExpansionAlgorithm::Mixing,StatesInfo(1),
+                        {1,0},Info,OversamplingInfo(1,1.));
+   require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,"mixing keeps one extra direction");
+   StateComponent Target(P,V,V);
+   Target[1] = I;
+   Target[2] = ((1+std::sqrt(5.))/2)*I;
+   require(norm_frob(prod(scalar_prod(Target,herm(C)),C)-Target) < 1e-11,
+           "mixing keeps the leading direction of the projected Hamiltonian action");
+}
+
+void zero_mixing_test(bool Left)
+{
+   auto P = null_basis(2), B = null_basis(4);
+   VectorBasis V(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   StateComponent C(P,V,V), Env(B,V,V);
+   C[0] = MatrixOperator::make_identity(V);
+   for (int a = 0; a < 4; ++a) Env[a] = MatrixOperator::make_identity(V);
+   OperatorComponent H(P,B,B);
+   H(0,0) = H(3,3) = SimpleOperator::make_identity(P);
+   SimpleOperator Project(P,P);
+   Project(1,1) = 1.;
+   H(1,1) = H(2,2) = Project;
+   auto Original = C;
+   TruncationInfo Info;
+   auto Lambda = Left
+      ? TruncateExpandBasis1(C,Env,H,Env,PostExpansionAlgorithm::Mixing,StatesInfo(1),{1,0},Info,{})
+      : TruncateExpandBasis2(C,Env,H,Env,PostExpansionAlgorithm::Mixing,StatesInfo(1),{1,0},Info,{});
+   require(Info.ExtraStates() == 0,"zero mixing term adds no states");
+   require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,
+           "zero mixing term preserves the input tensor");
+}
+
 void schedule_tests()
 {
    // Examples from docs/dmrg-schedules.md, including adjacent z directives
@@ -125,8 +185,10 @@ void schedule_tests()
 void growth_tests()
 {
    schedule_tests();
+   mixing_channel_test();
    for (bool Left : {false,true})
    {
+      zero_mixing_test(Left);
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
       {
          // DMRG supplies the current sweep target, subject to the available space.
