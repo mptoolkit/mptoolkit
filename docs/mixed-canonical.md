@@ -1,9 +1,10 @@
 # Mixed canonicalization of an infinite MPS
 
 `mixed_canonicalize` takes a nonzero, possibly ungauged unit cell and returns
-both canonical forms with the same Schmidt bases. It is experimental and
-intended for states with a simple dominant transfer fixed point. The existing
-constructors and the default behaviour of `mp-iapply` are unchanged.
+both canonical forms with the same Schmidt bases. It is intended for states
+with a simple dominant transfer fixed point. In this implementation
+`mp-iapply` uses it by default. The general iMPS constructors and iDMRG
+still use the density-matrix algorithm.
 
 ## Try it
 
@@ -12,7 +13,7 @@ Run this in a scratch directory with the tools and models on the search path.
 ```sh
 spinchain-u1 -o lat
 mp-construct -l lat -o uud -r 2 0.5:0.5:-0.5
-mp-iapply --mixed-canonical -v \
+mp-iapply -v \
     'lat:prod_unit(cells=3,I(2)+1e-10*i*Sp(2)*Sm(3))' uud tiny
 mp-check-ortho tiny
 mp-expectation tiny 'lat:Sm(5)*Sp(6)'
@@ -26,8 +27,8 @@ that complements the orthogonality diagnostics. To reorthogonalize an existing
 state, apply `'lat:prod_unit(I(0))'` with the appropriate lattice.
 
 The CLI writes the left-canonical result and keeps the input log amplitude
-per extended cell, as in the usual `mp-iapply` path. The C++ interface
-returns both forms and measures the log amplitude of the supplied tensors.
+per extended cell. The C++ interface returns both forms and measures the
+log amplitude of the supplied tensors.
 
 ```cpp
 #include "wavefunction/mixed_canonical.h"
@@ -38,6 +39,48 @@ auto pair = mixed_canonicalize(psi, shift, options);
 auto const& left = pair.Left;
 auto const& right = pair.Right;
 ```
+
+## Choosing an algorithm in mp-iapply
+
+* The default, also selected by `--mixed-canonical`, uses singular values of
+  the mixed centre. This can take many sweeps for a small transfer gap.
+  If it cannot meet the residual checks, it reports the failure.
+* `--legacy-canonical` uses the density-matrix algorithm explicitly.
+  It can be faster. Computing $\lambda$ from a density eigenvalue
+  $\lambda^2$ limits the accuracy of small amplitudes.
+* `--assume-orthogonal` skips the solve. Use it only when the applied
+  operator preserves the isometries and boundary Schmidt values.
+
+When the operator has a single scalar right boundary and the virtual basis
+is unchanged, the mixed routine tries the stored right Schmidt matrix as a
+boundary factor. It accepts the factor only if a full right sweep reproduces
+it and agrees with the left sweep on the cell amplitude. This can save many
+sweeps and preserves existing weights in simple cases such as an identity
+operator acting on two orthogonal product branches. If the trial fails
+the closure or scale check, the right solve starts from the identity.
+This does not specify a general rule for choosing a state from a degenerate
+dominant subspace.
+
+### Closing the cell in the density-matrix algorithm
+
+The left sweep in `InfiniteWavefunctionLeft::Construct` and
+`ConstructPreserveAmplitude` can discard columns in the final SVD.
+Write the retained part of the reshaped tensor as $U D V^\dagger$.
+When $V^\dagger$ has fewer rows than columns, using $U V^\dagger$
+as the final isometry gives a Gram matrix $V V^\dagger$, a projector
+on the old bond. Discarding $k$ ordinary dimensions gives a Frobenius
+error $\sqrt{k}$ even if the density has zero weight there.
+
+The constructors now keep $U$ at the last site, carry
+$\Delta_Q(V^\dagger)$ around to the first site, and transform a compatible
+right density guess to $V^\dagger\rho V$. This places the same contraction
+on the reduced boundary. If the first site loses isometry, the sweep runs
+again on the smaller cell. The standalone `left_orthogonalize` function
+continues to preserve the original boundary bases.
+
+This correction avoids adding zero columns back. It cannot recover a
+small amplitude already discarded during the sweep. For an older file, use
+an identity application as above and write the result to a new file.
 
 ## Why the centre is enough
 
@@ -109,7 +152,10 @@ difference on the left directly.
    never forms these density matrices. It uses short Anderson extrapolation
    with a fallback to a plain sweep. Redirect large backward extrapolations
    along the ordinary sweep direction to reduce the risk of selecting a
-   subdominant block. Near convergence, try a scalar extrapolation along
+   subdominant block. When two growth rates nearly coincide, consecutive
+   changes in the factor can agree to roundoff. If the displacement itself
+   remains measurable, try a bounded step in its direction and keep it only
+   if the residual improves. Near convergence, try a scalar extrapolation along
    the last change to reduce the residual further. For a poorly
    conditioned boundary factor, repeat in its preliminary singular basis.
    Applying the same unitary at both ends with the correct charge shift
@@ -145,6 +191,7 @@ difference on the left directly.
 | `RankTolerance` | $8\epsilon_{\rm double}$ | Retain normalized singular values strictly above this amplitude |
 | `MaxSweeps` | 512 | Limit per gauge direction and separately for the mixed iteration |
 | `History` | 5 | Extrapolation history length. Zero disables extrapolation |
+| `RightBoundary` | unset | Optional right Schmidt matrix to test in the input basis |
 
 A $10^{-14}$ amplitude can survive a $10^{-13}$ convergence tolerance.
 Setting `RankTolerance` to zero retains every positive computed singular

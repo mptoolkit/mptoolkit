@@ -23,6 +23,7 @@
 #include "infinitewavefunctionleft.h"
 #include "infinitewavefunctionright.h"
 #include <limits>
+#include <optional>
 
 struct MixedCanonicalOptions
 {
@@ -32,6 +33,9 @@ struct MixedCanonicalOptions
    // amplitude cutoff on normalized centres, independent of Tolerance.
    double RankTolerance = 8 * std::numeric_limits<double>::epsilon();
    int History = 5;  // zero disables extrapolation
+   // Try an existing right boundary factor in the input basis. Use it
+   // only if it closes under the right sweep at the measured cell scale.
+   std::optional<RealDiagonalOperator> RightBoundary;
 };
 
 struct MixedCanonicalResult

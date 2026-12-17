@@ -156,11 +156,17 @@ MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history)
    // Restrict large extrapolations and return to the positive gauge.
    auto delta = trial - now.Image;
    double const length = norm_frob(delta);
+   double const residual = norm_frob(now.Error);
+   // For almost equal growth rates the change in the residual can
+   // round to zero while the residual itself still points reliably
+   // forward. Try a bounded step, subject to the usual decrease check.
+   if (basis.empty() && residual > 1024 * std::numeric_limits<double>::epsilon())
+      trial = now.Image + (0.25 / residual) * now.Error;
    // A large backward extrapolation can select a smaller growth rate
    // when two invariant blocks nearly tie. Keep short corrections for
    // oscillatory modes and redirect only large steps along the sweep.
-   if (length > 8 * norm_frob(now.Error) && std::real(inner_prod(delta, now.Error)) < 0)
-      trial = now.Image + (std::min(0.25, length) / norm_frob(now.Error)) * now.Error;
+   else if (length > 8 * residual && std::real(inner_prod(delta, now.Error)) < 0)
+      trial = now.Image + (std::min(0.25, length) / residual) * now.Error;
    else if (length > 0.5)
       trial = now.Image + (0.5 / length) * delta;
    Factors f(trial);
@@ -294,6 +300,36 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    A.back() = A.back() * herm(ur);
    g.Steps += first.Steps;
    return g;
+}
+
+bool same_scale(double x, double y, double tolerance)
+{
+   return std::abs(x-y) <= tolerance * std::max({1., std::abs(x), std::abs(y)});
+}
+
+// A compatible Schmidt matrix can already be a fixed factor, e.g. after
+// an on-site unitary. Preserve its weights even when more than one fixed
+// point exists. A failed trial must not bias the general solve.
+Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
+                  MixedCanonicalOptions const& options)
+{
+   if (!options.RightBoundary)
+      return solve_gauge(raw, q, false, options);
+
+   auto const& D = *options.RightBoundary;
+   if (D.Basis1() != raw.back().Basis2() || D.Basis2() != raw.back().Basis2())
+      throw std::invalid_argument("Incompatible right boundary for mixed canonicalization");
+   auto seed = normalized(MatrixOperator(D));
+   auto cell = sweep(raw, q, seed, false);
+   double const error = norm_frob(cell.Next - seed);
+   if (error <= options.Tolerance * 0.03 && same_scale(logScale, cell.LogScale, options.Tolerance))
+      return {std::move(seed), std::move(cell), error, 1};
+
+   auto remaining = options;
+   --remaining.MaxSweeps;
+   auto result = solve_gauge(raw, q, false, remaining);
+   ++result.Steps;
+   return result;
 }
 
 // A_L C_j = C_{j-1} A_R. The product of the two boundary gauges
@@ -448,12 +484,12 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
       raw.push_back(a);
    }
    auto left = solve_gauge(raw, QShift, true, options);
-   auto right = solve_gauge(raw, QShift, false, options);
+   auto right = right_gauge(raw, QShift, left.Cell.LogScale, options);
    MixedCanonicalResult result;
    result.Sweeps = std::max(left.Steps, right.Steps);
    result.GaugeResidual = std::max(left.Error, right.Error);
    double const logL = left.Cell.LogScale, logR = right.Cell.LogScale;
-   require(std::abs(logL-logR) <= options.Tolerance * std::max({1., std::abs(logL), std::abs(logR)}),
+   require(same_scale(logL, logR, options.Tolerance),
            "Left and right iMPS gauges disagree on the cell amplitude");
 
    auto C = mixed_centres(left, right, QShift, options, result);

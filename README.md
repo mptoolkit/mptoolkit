@@ -15,7 +15,8 @@ See [Comparing states with mp-trace-distance](docs/trace-distance.md) for
 finite pure states and how to compare infinite MPS with different unit cells.
 
 See [Mixed canonicalization of an infinite MPS](docs/mixed-canonical.md)
-for the experimental `mp-iapply --mixed-canonical` option and its numerical limits.
+for the default `mp-iapply` algorithm, its numerical limits and the
+`--legacy-canonical` option.
 
 ## Building with CMake
 

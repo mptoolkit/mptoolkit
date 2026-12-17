@@ -142,6 +142,44 @@ void test_dense_cell()
            "Dense periodic state changed");
 }
 
+void test_right_boundary()
+{
+   // Two orthogonal product branches with equal growth admit every
+   // mixture. Reapplying the identity must preserve an existing choice.
+   auto psi = markov(0., 0., 0., 1.);
+   QuantumNumber q(psi.GetSymmetryList());
+   RealDiagonalOperator D = RealDiagonalOperator::make_identity(psi.Basis2());
+   D(0,0)(0,0) = 0.6;
+   D(0,0)(1,1) = 0.8;
+   MixedCanonicalOptions options;
+   options.RightBoundary = D;
+   auto pair = mixed_canonicalize(psi, q, options);
+   MatrixOperator C = pair.Left.lambda_r();
+   require(std::abs(norm_frob(pair.Left[0][0] * C) - 0.6) < 1E-13 &&
+           std::abs(norm_frob(pair.Left[0][3] * C) - 0.8) < 1E-13,
+           "Mixed canonicalization changed the boundary weights");
+
+   // A small splitting is enough to select one branch in the infinite
+   // system, even when consecutive residuals round to the same value.
+   for (int weak : {0, 3})
+   {
+      auto split = psi;
+      auto tensor = split.get_front();
+      tensor[weak] *= 1. - 1E-9;
+      split.set_front(tensor);
+      auto selected = mixed_canonicalize(split, q, options);
+      MatrixOperator L = selected.Left.lambda_r();
+      require(norm_frob(selected.Left[0][weak] * L) < 1E-12,
+              "Nearly equal product branches retained the weaker branch");
+   }
+
+   // The same boundary is inconsistent for a different state. It must
+   // be discarded before the unseeded right sweep.
+   auto changed = mixed_canonicalize(markov(0.4, 1., 0., 1.), q, options);
+   auto const lambda = changed.Left.lambda_r();
+   require(std::abs(lambda(0,0)(1,1) - 0.4) < 1E-13, "Reused a stale boundary");
+}
+
 void test_support()
 {
    // The second block dies away in the thermodynamic limit. Isometries
@@ -230,6 +268,7 @@ int main()
       test_mixed_symmetry();
       test_neutral();
       test_dense_cell();
+      test_right_boundary();
       test_support();
       test_rejection();
       pheap::Shutdown();

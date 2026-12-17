@@ -48,6 +48,7 @@ int main(int argc, char** argv)
       bool Force = false;
       bool AssumeOrthogonal = false;
       bool MixedCanonical = false;
+      bool LegacyCanonical = false;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
@@ -55,7 +56,9 @@ int main(int argc, char** argv)
          ("assume-orthogonal", prog_opt::bool_switch(&AssumeOrthogonal),
           "skip the orthogonalization step")
          ("mixed-canonical", prog_opt::bool_switch(&MixedCanonical),
-          "use experimental mixed canonicalization to retain small Schmidt values")
+          "use mixed canonicalization (default for a simple dominant fixed point)")
+         ("legacy-canonical", prog_opt::bool_switch(&LegacyCanonical),
+          "use the previous density-matrix orthogonalization")
          ("force,f", prog_opt::bool_switch(&Force),
           "allow overwriting the output file, if it already exists")
          ("verbose,v",  prog_opt_ext::accum_value(&Verbose),
@@ -89,17 +92,15 @@ int main(int argc, char** argv)
          std::cerr << desc << '\n';
          std::cerr << "This tool calculates the action of an operator on an iMPS.\n";
          std::cerr << "The operator must be of the ProductMPO form.\n";
-         std::cerr << "If the operator is unitary and the boundary of the unit cell is invariant,\n"
-                   << "that is, the operator is a ProductMPO with 1-dimensional boundaries\n"
-                   << "(use mp-show-operator to check), then the final wavefunction will already be\n"
-                   << "orthogonal already, and the orthonormalization step can be ommitted by using\n"
-                   << "the --assume-orthogonal option.\n";
+         std::cerr << "Mixed canonicalization assumes a simple dominant transfer fixed point.\n"
+                   << "Use --assume-orthogonal to skip the sweep if the operator is unitary\n"
+                   << "and has one-dimensional, invariant cell boundaries (see mp-show-operator).\n";
 
          return 1;
       }
 
-      if (AssumeOrthogonal && MixedCanonical)
-         throw prog_opt::error("--mixed-canonical and --assume-orthogonal are mutually exclusive");
+      if (int(AssumeOrthogonal) + int(MixedCanonical) + int(LegacyCanonical) > 1)
+         throw prog_opt::error("choose only one of --mixed-canonical, --legacy-canonical and --assume-orthogonal");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -148,13 +149,23 @@ int main(int argc, char** argv)
 
       QuantumNumber QShift = delta_shift(Psi.qshift(), StringOp.qshift());
 
-      if (MixedCanonical)
+      if (!LegacyCanonical && !AssumeOrthogonal)
       {
-         auto Result = mixed_canonicalize(PsiL, QShift);
+         MixedCanonicalOptions Options;
+         if (StringOp.Basis2().size() == 1 && is_scalar(StringOp.Basis2()[0]) && PsiL.Basis2() == Psi.Basis2())
+            Options.RightBoundary = Psi.lambda_r();
+         MixedCanonicalResult Result;
+         try
+         {
+            Result = mixed_canonicalize(PsiL, QShift, Options);
+         }
+         catch (std::runtime_error const& e)
+         {
+            throw std::runtime_error(std::string(e.what()) + ". Use --legacy-canonical to try density-matrix orthogonalization.");
+         }
          if (Verbose > 0)
             std::cout << "Mixed canonicalization used up to " << Result.Sweeps
-                      << " sweeps per direction and " << Result.MixedIterations
-                      << " mixed transfer step(s)\n"
+                      << " sweeps per direction, mixed transfer iterations " << Result.MixedIterations << '\n'
                       << "Gauge residual " << Result.GaugeResidual
                       << ", mixed residual " << Result.MixedResidual << '\n'
                       << "Max isometry error " << Result.MaxIsometryError
