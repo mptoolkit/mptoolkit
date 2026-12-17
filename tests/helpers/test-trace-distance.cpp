@@ -1,0 +1,196 @@
+// -*- C++ -*-
+//----------------------------------------------------------------------------
+// Matrix Product Toolkit http://mptoolkit.qusim.net/
+//
+// Copyright (C) 2026 Ian McCulloch <ian@qusim.net>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//----------------------------------------------------------------------------
+
+#include "wavefunction/trace_distance.h"
+#include "wavefunction/infinitewavefunctionleft.h"
+#include "wavefunction/infinitewavefunctionright.h"
+#include "interface/inittemp.h"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+void test_finite_distance();
+
+namespace
+{
+using Block = LinearAlgebra::Matrix<std::complex<double>>;
+
+void check(double actual, double expected)
+{
+   if (!(std::abs(actual - expected) < 2E-14))
+   {
+      std::cerr.precision(17);
+      std::cerr << "Expected " << expected << ", got " << actual << '\n';
+      throw std::runtime_error("Incorrect infinite MPS distance");
+   }
+}
+
+InfiniteWavefunctionLeft one_site(StateComponent const& A, QuantumNumber const& shift,
+                                  RealDiagonalOperator const& lambda)
+{
+   LinearWavefunction psi(A.GetSymmetryList());
+   psi.push_back(A);
+   return InfiniteWavefunctionLeft::ConstructFromOrthogonal(psi, shift, lambda);
+}
+
+// A_ij = c_i |i><j| with c = (cos(theta), sin(theta)). This entangled
+// state has nonuniform Schmidt values c and mixed eigenvalue cos(theta-phi).
+InfiniteWavefunctionLeft pairs(double theta)
+{
+   SymmetryList sym("Null:Null");
+   QuantumNumber q(sym);
+   BasisList local(sym);
+   for (int i = 0; i < 4; ++i)
+      local.push_back(q);
+   VectorBasis bond(sym);
+   bond.push_back(q, 2);
+   StateComponent A(local, bond, bond);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   for (int i = 0; i < 2; ++i)
+   {
+      auto c = i == 0 ? std::cos(theta) : std::sin(theta);
+      lambda(0,0)(i,i) = c;
+      for (int j = 0; j < 2; ++j)
+      {
+         Block m(2, 2, 0.);
+         m(i,j) = c;
+         A[2*i+j](0,0) = m;
+      }
+   }
+   return one_site(A, q, lambda);
+}
+
+InfiniteWavefunctionLeft spin_one(char const* spin)
+{
+   SymmetryList sym("S:SU(2)");
+   BasisList local(sym);
+   local.push_back(QuantumNumber(sym, "1"));
+   VectorBasis bond(sym);
+   bond.push_back(QuantumNumber(sym, spin), 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda *= 1. / std::sqrt(double(bond.total_degree()));
+   return one_site(A, QuantumNumber(sym), lambda);
+}
+
+// Against a product of even states the mixed transfer is sqrt(0.6) times
+// a parity flip. The two shifts disagree on one cell and close on two.
+void test_cyclic_shift()
+{
+   SymmetryList sym("P:Z2");
+   QuantumNumber even(sym), odd(sym, "-1");
+   BasisList local(sym);
+   local.push_back(even);
+   local.push_back(odd);
+   local.push_back(odd);
+   VectorBasis bond(sym);
+   bond.push_back(even, 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto a = one_site(A, even, RealDiagonalOperator::make_identity(bond));
+
+   bond.push_back(odd, 1);
+   StateComponent B(local, delta_shift(bond, odd), bond);
+   B[0](0,1) = B[0](1,0) = Block(1, 1, std::sqrt(0.6));
+   B[1](0,0) = B[2](1,1) = Block(1, 1, std::sqrt(0.4));
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda *= 1. / std::sqrt(2.);
+   auto b = one_site(B, odd, lambda);
+   check(trace_distance(a, b), std::sqrt(0.4));
+   check(trace_distance(b, a), std::sqrt(0.4));
+   check(trace_distance(repeat(a, 2), b), 0.8);
+}
+
+// Z_3 distinguishes the charge on the ket from its dual.
+InfiniteWavefunctionLeft clock_product(char const* charge)
+{
+   SymmetryList sym("P:Z_3");
+   QuantumNumber zero(sym);
+   BasisList local(sym);
+   local.push_back(zero);
+   VectorBasis bond(sym);
+   bond.push_back(QuantumNumber(sym, charge), 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   return one_site(A, zero, RealDiagonalOperator::make_identity(bond));
+}
+
+struct BrokenState : InfiniteWavefunctionLeft
+{
+   explicit BrokenState(InfiniteWavefunctionLeft const& psi) : InfiniteWavefunctionLeft(psi) {}
+   using CanonicalWavefunctionBase::set;
+   using CanonicalWavefunctionBase::set_lambda;
+};
+
+void reject(InfiniteWavefunctionLeft const& a, InfiniteWavefunctionLeft const& b)
+{
+   try { trace_distance(a, b); }
+   catch (std::invalid_argument const&) { return; }
+   throw std::runtime_error("Accepted invalid infinite MPS inputs");
+}
+
+void test_infinite_distance()
+{
+   auto a = pairs(0.3);
+   auto b = pairs(0.3 + 1E-12);
+   b.scale({0., -3.});
+   check(trace_distance(a, a), 0.);
+   check(trace_distance(a, b), 1E-12);
+   check(trace_distance(repeat(a, 2), repeat(b, 3)), std::sqrt(6.) * 1E-12);
+   check(trace_distance(repeat(a, 2), repeat(b, 3), true), 1E-12);
+   check(trace_distance(a, InfiniteWavefunctionLeft(InfiniteWavefunctionRight(b))), 1E-12);
+   check(trace_distance(a, pairs(0.7)), std::sin(0.4));
+   // The squared overlap rounds away in 1 - F^2 on this long cell.
+   check(trace_distance(a, repeat(pairs(1.4), 32), true), std::sin(1.1));
+
+   // Physical spin 1, virtual spin 1/2 vs 1. The mixed sectors have
+   // eigenvalues sqrt(6)/3 and -sqrt(6)/6, with no scalar sector.
+   auto half = spin_one("1/2");
+   auto one = spin_one("1");
+   check(trace_distance(half, one), 1. / std::sqrt(3.));
+   check(trace_distance(one, half), 1. / std::sqrt(3.));
+   test_cyclic_shift();
+   check(trace_distance(clock_product("1"), clock_product("1")), 0.);
+   check(trace_distance(clock_product("0"), clock_product("1")), 0.);
+   check(trace_distance(clock_product("1"), clock_product("0")), 0.);
+
+   reject(a, half);
+   reject(a, InfiniteWavefunctionLeft());
+   BrokenState bad(a);
+   bad.set(0, 2. * a[0]);
+   reject(bad, a);
+   reject(a, bad);
+   BrokenState wrong_density(repeat(a, 2));
+   auto lambda = a.lambda_r();
+   lambda *= 2.;
+   wrong_density.set_lambda(1, lambda);
+   reject(a, wrong_density);
+}
+}
+
+int main()
+{
+   try
+   {
+      mp_pheap::InitializeTempPHeap();
+      test_finite_distance();
+      test_infinite_distance();
+      pheap::Shutdown();
+   }
+   catch (std::exception const& e)
+   {
+      std::cerr << e.what() << '\n';
+      pheap::Cleanup();
+      return 1;
+   }
+}

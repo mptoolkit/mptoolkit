@@ -406,6 +406,8 @@ set(MPTK_CORE_SOURCES
   wavefunction/linearwavefunction.cpp
   wavefunction/mpwavefunction.cpp
   wavefunction/operator_actions.cpp
+  wavefunction/trace_distance.cpp
+  wavefunction/trace_distance_finite.cpp
 )
 
 set(MPTK_ALGORITHM_SOURCES
@@ -545,6 +547,7 @@ set(MPTK_TOOLS
   mp-random
   mp-expectation
   mp-overlap
+  mp-trace-distance
   mp-scale
   mp-matrix
   mp-tebd
@@ -616,6 +619,11 @@ endif()
 add_custom_target(mptoolkit DEPENDS tools models)
 
 enable_testing()
+
+mptk_add_executable(test-trace-distance tests/helpers/test-trace-distance.cpp tests)
+target_sources(test-trace-distance PRIVATE tests/helpers/trace-distance-finite.cpp)
+add_test(NAME wavefunction.trace-distance COMMAND test-trace-distance)
+set_tests_properties(wavefunction.trace-distance PROPERTIES TIMEOUT 60)
 
 mptk_add_executable(test-kondo tests/helpers/test-kondo.cpp tests)
 add_test(NAME models.kondo COMMAND test-kondo)

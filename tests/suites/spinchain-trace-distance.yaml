@@ -1,0 +1,115 @@
+version: 0
+
+recipes:
+  distance:
+    probe: mp-trace-distance {psi1} {psi2}
+    extract: last_float
+
+  per_site:
+    probe: mp-trace-distance --per-site {psi1} {psi2}
+    extract: last_float
+
+fixtures:
+  lat:
+    run: spinchain-u1 -o lat
+    outputs:
+      lattice: lat
+
+  finite_neel:
+    from: lat
+    run: mp-construct -l lat --finite -o neel 0.5:-0.5
+    outputs:
+      state: neel
+
+  charged:
+    from: lat
+    run: mp-construct -l lat -o uud 0.5:0.5:-0.5
+    outputs:
+      state: uud
+
+tests:
+  finite_distance_ignores_phase_and_normalization:
+    use: finite_neel
+    steps:
+      - run: cp neel scaled
+        outputs:
+          scaled: scaled
+      - run: mp-scale scaled 3+4i
+    expect:
+      - distance: {psi1: neel, psi2: scaled, approx: 0.0, abs: 1e-12}
+      - distance: {psi1: scaled, psi2: neel, approx: 0.0, abs: 1e-12}
+
+  finite_orthogonality_with_and_without_a_sector_change:
+    use: finite_neel
+    steps:
+      - run: mp-construct -l lat --finite -o reversed -- -0.5:0.5
+        outputs:
+          reversed: reversed
+      - run: mp-construct -l lat --finite -o up 0.5:0.5
+        outputs:
+          polarized: up
+    expect:
+      - distance: {psi1: neel, psi2: reversed, approx: 1.0, abs: 1e-12}
+      - distance: {psi1: neel, psi2: up, approx: 1.0, abs: 1e-12}
+
+  infinite_cell_phase_and_log_amplitude_cancel:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o neel 0.5:-0.5
+        outputs:
+          state: neel
+      - run: cp neel scaled
+        outputs:
+          scaled: scaled
+      - run: mp-scale scaled 3+4i
+    expect:
+      - distance: {psi1: neel, psi2: scaled, approx: 0.0, abs: 1e-12}
+
+  infinite_virtual_charge_offset_leaves_state_unchanged:
+    use: charged
+    steps:
+      # Same physical cell, with +1 added to every virtual charge.
+      - run: mp-construct -l lat -o gauge "(1.5)0.5(1)0.5(0.5)-0.5(1)"
+        outputs:
+          shifted: gauge
+    expect:
+      - distance: {psi1: uud, psi2: gauge, approx: 0.0, abs: 1e-12}
+      - distance: {psi1: gauge, psi2: uud, approx: 0.0, abs: 1e-12}
+
+  infinite_different_charge_densities_are_orthogonal:
+    use: charged
+    steps:
+      - run: mp-construct -l lat -o up 0.5
+        outputs:
+          polarized: up
+    expect:
+      # Both stored shifts are 1/2, but the three-site shifts are 1/2 and 3/2.
+      - distance: {psi1: uud, psi2: up, approx: 1.0, abs: 1e-12}
+
+  infinite_common_cell_accounts_for_repeated_charge_shifts:
+    use: charged
+    steps:
+      - run: mp-construct -l lat -o repeated -r 2 0.5:0.5:-0.5
+        outputs:
+          doubled: repeated
+      # Entangle the pair crossing each three-site boundary, including the cell seam.
+      # |down,up> becomes (3|down,up> + 4i|up,down>)/5.
+      - run: mp-iapply "lat:prod_unit(cells=3,(3*I(2)+4i*Sp(2)*Sm(3))/5)" repeated rotated
+        outputs:
+          rotated: rotated
+      - run: mp-right-canonicalize rotated right
+        outputs:
+          right: right
+      - run: mp-iapply "lat:prod_unit(cells=3,(3*I(2)+(4i+1e-10)*Sp(2)*Sm(3))/5)" repeated perturbed
+        outputs:
+          perturbed: perturbed
+    expect:
+      # Both shifts are +1 on the six-site cell. Its overlap is (3/5)^2.
+      - distance: {psi1: uud, psi2: repeated, approx: 0.0, abs: 1e-12}
+      - distance: {psi1: uud, psi2: rotated, approx: 0.9329523031752481, abs: 1e-12}
+      - distance: {psi1: right, psi2: uud, approx: 0.9329523031752481, abs: 1e-12}
+      - distance: {psi1: rotated, psi2: right, approx: 0.0, abs: 1e-12}
+      - per_site: {psi1: uud, psi2: rotated, approx: 0.5372349012322146, abs: 1e-12}
+      # Each perturbed pair has D = 3e-10/25 to leading order. The overlap rounds to one.
+      - distance: {psi1: right, psi2: perturbed, approx: 1.6970562748477142e-11, abs: 1e-14}
+      - per_site: {psi1: right, psi2: perturbed, approx: 6.928203230275509e-12, abs: 1e-14}
