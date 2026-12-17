@@ -295,7 +295,7 @@ int main(int argc, char** argv)
             if (Psi2.size() % CoarseGrain2 != 0)
             {
                std::cerr << "Wavefunction 2 size is not a multiple of the coarsegrain size, expanding...\n";
-               Psi2 = repeat(Psi1, statistics::lcm(Psi2.size(), CoarseGrain2) / Psi2.size());
+               Psi2 = repeat(Psi2, statistics::lcm(Psi2.size(), CoarseGrain2) / Psi2.size());
             }
 
             Psi2 = coarse_grain(Psi2, CoarseGrain2);

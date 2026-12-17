@@ -122,6 +122,23 @@ fixtures:
           abs: 1e-12
 
 tests:
+  iapply_repeating_a_charged_cell_scales_its_log_amplitude:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o uud 0.5:0.5:-0.5
+        outputs:
+          input: uud
+      - run: mp-scale --log uud 0.75
+      # The common cell contains two copies of the three-site state.
+      - run: mp-iapply --assume-orthogonal "lat:prod_unit(cells=2,I(0))" uud repeated
+        outputs:
+          state: repeated
+    expect:
+      - info_text: {state: repeated, contains: "Unit cell size = 6"}
+      - info_text: {state: repeated, contains: "Quantum number per unit cell = 1"}
+      - info_log_amplitude: {state: repeated, approx: 1.5, abs: 1e-12}
+      - info_log_amplitude: {state: uud, approx: 0.75, abs: 1e-12}
+
   iapply_identity_preserves_the_state:
     use:
       psi1: infinite_neel2.state
