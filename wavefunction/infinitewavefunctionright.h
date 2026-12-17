@@ -90,7 +90,7 @@ class InfiniteWavefunctionRight : public CanonicalWavefunctionBase
       QuantumNumber QShift;
 
       // The wavefunction amplitude (log) per unit cell
-      double LogAmplitude;
+      double LogAmplitude = 0.0;
 
       friend struct MixedCanonicalBuilder;
 

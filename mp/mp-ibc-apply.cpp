@@ -137,15 +137,10 @@ int main(int argc, char** argv)
             (*I) = aux_tensor_prod(*MI, *I);
          }
 
-         // TODO: At the moment, the function which orthgonalizes the state
-         // causes issues, so we assume that the operator does not effect the
-         // orthogonality of the unit cell and use ConstructFromOrthogonal.
-#if 0
-         PsiLeft = InfiniteWavefunctionLeft::Construct(PsiLeftLinear, PsiLeft.qshift(), Verbose);
-#else
+         // PsiLeft already includes any unit cell repetitions above.
          std::cerr << "WARNING: Assuming the left operator preserves the orthogonality of the left boundary." << std::endl;
-         PsiLeft = InfiniteWavefunctionLeft::ConstructFromOrthogonal(PsiLeftLinear, PsiLeft.qshift(), PsiLeft.lambda_r(), Verbose);
-#endif
+         PsiLeft = InfiniteWavefunctionLeft::ConstructFromOrthogonal(
+            PsiLeftLinear, PsiLeft.qshift(), PsiLeft.lambda_r(), PsiLeft.log_amplitude(), Verbose);
 
          if (Verbose > 0)
             std::cout << "Finished applying operator to left semi-infinite boundary..." << std::endl;
