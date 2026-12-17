@@ -282,7 +282,8 @@ int main(int argc, char** argv)
          }
       }
 
-      Hamiltonian Ham(HamStr, Psi.size(), Verbose, MagnusOrder, TimeVar, MagnusQuadrature);
+      // Keep the native MPO period until iTDVP can match both unit cells.
+      Hamiltonian Ham(HamStr, 0, Verbose, MagnusOrder, TimeVar, MagnusQuadrature);
 
       std::cout << "Maximum number of Lanczos iterations: " << Settings.MaxIter << '\n';
       std::cout << "Error tolerance for the Lanczos evolution: " << Settings.ErrTol << '\n';

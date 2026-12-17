@@ -1,0 +1,69 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+fixtures:
+  scaled_neel:
+    steps:
+      - run: spinchain-u1 -o lat
+        outputs: {lat: lat}
+      - run: mp-construct -l lat -o psi 0.5:-0.5
+        outputs: {psi: psi}
+      - run: mp-scale --log psi 0.375
+    outputs:
+      state: psi
+      lattice: lat
+
+tests:
+  division_inverts_repetition_independently_of_verbosity:
+    use: scaled_neel
+    steps:
+      - run: mp-irepeat --times 3 psi repeated
+        outputs: {repeated: repeated}
+      - run: mp-idivide --divide 3 repeated divided
+        outputs: {divided: divided}
+      - run: mp-idivide -vv -u 2 repeated shortened
+        outputs: {shortened: shortened}
+    expect:
+      - info_log_amplitude: {state: repeated, approx: 1.125, abs: 1e-12}
+      - info_log_amplitude: {state: divided, approx: 0.375, abs: 1e-12}
+      - info_log_amplitude: {state: shortened, approx: 0.375, abs: 1e-12}
+
+  applying_an_identity_preserves_each_ibc_boundary_amplitude:
+    use: scaled_neel
+    steps:
+      - run: mp-ibc-create psi -o ibc --boundary-lambda
+        outputs: {ibc: ibc}
+      - run: mp-ibc-apply --left "lat:prod_unit(I(0))" ibc same
+        outputs: {same: same}
+      - run: mp-ibc-apply -v --left "lat:prod_unit(cells=4,I(0))" ibc extended
+        outputs: {extended: extended}
+    expect:
+      - info_text: {state: same, contains: "Log amplitude per unit cell (left) = 0.375"}
+      - info_text: {state: extended, contains: "Log amplitude per unit cell (left) = 0.75"}
+      - info_text: {state: extended, contains: "Log amplitude per unit cell (right) = 0.375"}
+
+  reordering_right_canonical_symmetries_preserves_amplitude:
+    use: scaled_neel
+    steps:
+      - run: mp-right-canonicalize psi right
+        outputs: {right: right}
+      - run: mp-reorder-symmetry "Sz:U(1)" right reordered
+        outputs: {reordered: reordered}
+    expect:
+      - info_log_amplitude: {state: reordered, approx: 0.375, abs: 1e-12}
+
+  projecting_a_right_canonical_singlet_preserves_amplitude:
+    steps:
+      - run: spinchain-su2 -o su2
+        outputs: {su2: su2}
+      - run: mp-construct -l su2 -o singlet "(0)0.5(0.5)0.5(0)"
+        outputs: {singlet: singlet}
+      - run: mp-scale --log singlet 0.375
+      - run: mp-right-canonicalize singlet right
+        outputs: {right: right}
+      - run: mp-wigner-eckart "Sz:U(1)" right projected
+        outputs: {projected: projected}
+    expect:
+      - info_log_amplitude: {state: projected, approx: 0.375, abs: 1e-12}

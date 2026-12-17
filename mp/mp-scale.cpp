@@ -28,7 +28,9 @@
 #include "parser/number-parser.h"
 
 #include "pheap/pheap.h"
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include "mp/copyright.h"
 #include "common/environment.h"
 
@@ -46,7 +48,7 @@ int main(int argc, char** argv)
       bool Log = false;
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
-         ("unitcell,u", prog_opt::value(&UnitCell), "For iMPS, interpret the scaling factor as per this unit cell size")
+         ("unitcell,u", prog_opt::value(&UnitCell), "For iMPS, apply the nonzero factor per this many sites (must be positive)")
          ("log", prog_opt::bool_switch(&Log), "For an iMPS, interpret the value as the logarithm of the scale factor")
          ("verbose,v", prog_opt_ext::accum_value(&Verbose), "increase verbosity (can be used more than once)")
          ("help", "show this help message")
@@ -98,57 +100,31 @@ int main(int argc, char** argv)
          }
          Psi.mutate()->get<FiniteWavefunctionLeft>() *= x;
       }
-      else if (Psi->is<InfiniteWavefunctionLeft>())
+      else if (Psi->is<InfiniteWavefunctionLeft>() || Psi->is<InfiniteWavefunctionRight>())
       {
-         if (Log)
+         if (!Log && x == 0.0)
+            throw std::runtime_error("An iMPS scale factor must be nonzero.");
+         if (vm.count("unitcell") && UnitCell <= 0)
+            throw std::runtime_error("The unit cell size must be positive.");
+
+         // Scale both the log magnitude and the phase without forming a
+         // potentially unrepresentable power of the per-unit-cell factor.
+         auto ScaleInfinite = [&](auto& State)
          {
+            auto LogFactor = Log ? x : std::log(x);
             if (vm.count("unitcell"))
-            {
-               int u = Psi->get<InfiniteWavefunctionLeft>().size();
-               x = x * (double(u) / double(UnitCell));
-            }
-            Psi.mutate()->get<InfiniteWavefunctionLeft>().scale_log(x);
-         }
+               LogFactor *= double(State.size()) / UnitCell;
+            if (!std::isfinite(State.log_amplitude() + LogFactor.real()) || !std::isfinite(LogFactor.imag()))
+               throw std::runtime_error("The rescaled iMPS must have finite log amplitude and phase.");
+            if (Verbose > 0 && vm.count("unitcell"))
+               std::cout << "Log scale factor for the stored unit cell = " << format_complex(LogFactor) << '\n';
+            State.scale_log(LogFactor);
+         };
+
+         if (Psi->is<InfiniteWavefunctionLeft>())
+            ScaleInfinite(Psi.mutate()->get<InfiniteWavefunctionLeft>());
          else
-         {
-            if (vm.count("unitcell"))
-            {
-               int u = Psi->get<InfiniteWavefunctionLeft>().size();
-               x = std::pow(x, double(u) / double(UnitCell));
-               if (Verbose > 0)
-               {
-                  std::cout << "Rescaling to unit cell " << UnitCell << " with scaling factor "
-                     << format_complex(x) << '\n';
-               }
-            }
-            Psi.mutate()->get<InfiniteWavefunctionLeft>() *= x;
-         }
-      }
-      else if (Psi->is<InfiniteWavefunctionRight>())
-      {
-         if (Log)
-         {
-            if (vm.count("unitcell"))
-            {
-               int u = Psi->get<InfiniteWavefunctionRight>().size();
-               x = x * (double(u) / double(UnitCell));
-            }
-            Psi.mutate()->get<InfiniteWavefunctionRight>().scale_log(x);
-         }
-         else
-         {
-            if (Log)
-            {
-               int u = Psi->get<InfiniteWavefunctionRight>().size();
-               x = std::pow(x, double(u) / double(UnitCell));
-               if (Verbose > 0)
-               {
-                  std::cout << "Rescaling to unit cell " << UnitCell << " with scaling factor "
-                     << format_complex(x) << '\n';
-               }
-            }
-            Psi.mutate()->get<InfiniteWavefunctionRight>() *= x;
-         }
+            ScaleInfinite(Psi.mutate()->get<InfiniteWavefunctionRight>());
       }
       else
       {

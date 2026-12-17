@@ -1010,6 +1010,28 @@ tests:
           approx: 1.0
           abs: 1e-12
 
+  itdvp_extends_the_input_to_a_longer_hamiltonian_cell:
+    use: infinite_neel2
+    steps:
+      - run: mp-scale --log psi 0.4
+      - run: mp-itdvp -w psi -H "lat:sum_unit(sites=4,I(0))" -o out -t 0-0.1i -n 1 -s 1 -m 4 --nonormalize
+        outputs: {evolved: out.b0.1}
+    expect:
+      - info_text: {state: out.b0.1, contains: "Unit cell size = 4"}
+      # Two copies of the state and one identity term in the common cell.
+      - info_log_amplitude: {state: out.b0.1, approx: 0.7, abs: 1e-12}
+
+  itdvp_keeps_the_common_cell_when_updating_a_time_dependent_mpo:
+    use: infinite_neel2
+    steps:
+      - run: mp-scale --log psi 0.4
+      - run: mp-itdvp -w psi -H "lat:(1+i*t)*sum_unit(sites=3,Sz(0))" -o out -t 0-0.1i -n 2 -s 2 -m 4 --nonormalize
+        outputs: {evolved: out.b0.2}
+    expect:
+      - info_text: {state: out.b0.2, contains: "Unit cell size = 6"}
+      # The fields on sites 0 and 3 cancel on the Neel state at every time.
+      - info_log_amplitude: {state: out.b0.2, approx: 1.2, abs: 1e-12}
+
   itdvp_identity_updates_beta_and_operator:
     use: infinite_neel2_itdvp_identity
     expect:

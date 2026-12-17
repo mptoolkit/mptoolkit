@@ -1,0 +1,111 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+recipes:
+  per_site_rate:
+    probe: mp-ioverlap --quiet --rate -u 1 {state}
+    extract: last_float
+
+  per_site_magnitude:
+    probe: mp-ioverlap --quiet --mag -u 1 {state}
+    extract: last_float
+
+  normalized_long_rate:
+    probe: mp-ioverlap --quiet --scale --rate -u 4000 psi rotated
+    extract: last_float
+
+  cross_json:
+    probe: mp-imoments-cross -q 0 --json --cumulants -u {length} psi lat:H_J1 rotated
+    extract:
+      json_path: "{path}"
+
+  cross_c0:
+    probe: mp-imoments-cross -q 0 --quiet --real --cumulants -u {length} psi lat:H_J1 rotated
+    extract:
+      line_pattern:
+        pattern: "0 %(float:value)"
+        capture: value
+
+fixtures:
+  neel:
+    steps:
+      - run: spinchain-u1 -o lat
+        outputs: {lattice: lat}
+      - run: mp-construct -l lat -o psi 0.5:-0.5
+        outputs: {state: psi}
+
+  scaled_pair:
+    from: neel
+    steps:
+      - run: mp-scale --log psi 0.4
+      # The normalized transfer eigenvalue is 3/5 for this two-site cell.
+      - run: mp-iapply "lat:prod_unit(cells=2,(3*I(0)+4i*Sm(0)*Sp(1))/5)" psi rotated
+        outputs: {other: rotated}
+
+tests:
+  a_per_site_complex_factor_scales_both_magnitude_and_phase_on_the_right:
+    use: neel
+    steps:
+      - run: mp-right-canonicalize psi right
+        outputs: {right: right}
+      - run: mp-scale -u 1 right 2i
+      - run: mp-left-canonicalize right back
+        outputs: {back: back}
+    expect:
+      - info_log_amplitude: {state: right, approx: 1.3862943611198906, abs: 1e-12}
+      - ioverlap_real: {psi1: psi, psi2: back, approx: -4.0, abs: 1e-12}
+
+  large_and_small_per_site_factors_keep_finite_canonical_tensors:
+    use: neel
+    steps:
+      - run: mp-scale -u 1 psi 1e200
+      - run: mp-irepeat --times 1 psi large
+        outputs: {large: large}
+      - run: mp-scale -u 1 psi 1e-200
+    expect:
+      - info_log_amplitude: {state: large, approx: 921.0340371976183, abs: 1e-12}
+      - info_log_amplitude: {state: psi, approx: 0.0, abs: 1e-12}
+      - check_ortho_left_abs: {state: psi, approx: 0.0, abs: 1e-12}
+
+  reporting_per_site_avoids_overflow_in_the_repeated_cell:
+    use: neel
+    steps:
+      - run: mp-scale --log psi 40
+      - run: mp-irepeat --times 10 psi repeated
+        outputs: {repeated: repeated}
+    expect:
+      - per_site_rate: {state: repeated, approx: 40.0, abs: 1e-12}
+      - per_site_magnitude: {state: repeated, approx: 2.3538526683702e17, rel: 1e-12}
+
+  reporting_per_site_avoids_underflow_in_the_repeated_cell:
+    use: neel
+    steps:
+      - run: mp-scale --log -- psi -40
+      - run: mp-irepeat --times 10 psi repeated
+        outputs: {repeated: repeated}
+    expect:
+      - per_site_rate: {state: repeated, approx: -40.0, abs: 1e-12}
+      - per_site_magnitude: {state: repeated, approx: 4.248354255291589e-18, abs: 1e-29}
+
+  normalized_overlap_rate_stays_finite_when_the_magnitude_underflows:
+    use: scaled_pair
+    expect:
+      - normalized_long_rate: {approx: -1021.6512475319814, abs: 1e-9}
+
+  fractional_cell_cross_cumulants_include_the_transfer_and_stored_amplitudes:
+    use: scaled_pair
+    expect:
+      - cross_json: {length: 1, path: log_amplitude, approx: 0.4, abs: 1e-12}
+      - cross_json: {length: 1, path: transfer_matrix_eigenvalue.real, approx: 0.7745966692414834, abs: 1e-12}
+      - cross_json: {length: 1, path: "cumulants[0].real", approx: 0.1445871881170046, abs: 1e-12}
+      - cross_c0: {length: 1, approx: 0.1445871881170046, abs: 1e-12}
+
+  cross_cumulants_scale_once_for_multiple_cells:
+    use: scaled_pair
+    expect:
+      - cross_json: {length: 4, path: log_amplitude, approx: 1.6, abs: 1e-12}
+      - cross_json: {length: 4, path: transfer_matrix_eigenvalue.real, approx: 0.36, abs: 1e-12}
+      - cross_json: {length: 4, path: "cumulants[0].real", approx: 0.5783487524680186, abs: 1e-12}
+      - cross_c0: {length: 4, approx: 0.5783487524680186, abs: 1e-12}
