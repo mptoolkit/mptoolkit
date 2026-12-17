@@ -44,6 +44,16 @@ class ExpansionDefaults(unittest.TestCase):
     def test_default_post_factor(self):
         self.check_settings(self.dmrg(), "post", "rsvd", "0.1", 1)
 
+    def test_sweep_target_drives_growth_in_both_directions(self):
+        self.run_tool(ARGS.construct, "-l", "lat", "-o", "psi", "--finite",
+                      ":".join(["0.5:-0.5"] * 4))
+        output = self.run_tool(ARGS.dmrg, "-w", "psi", "-H", "lat:H_J1", "-m", "8x2",
+                               "--pre", "none", "--post-factor", "0.1", "--post-sector", "0")
+        # The factor alone requests ceil(0.1 * 8) = 1 extra state. Both sweeps
+        # should also use the shortfall from the scheduled bond dimension.
+        rows = re.findall(r"^Sweep=(\d+) .* Extra=(\d+)", output, re.MULTILINE)
+        self.assertEqual({int(sweep) for sweep, extra in rows if int(extra) > 1}, {1, 2}, output)
+
     def test_algorithm_sector_defaults(self):
         for algorithm, sector in (("fullsvd", 1), ("rsvd", 1), ("range", 0), ("random", 0)):
             with self.subTest(algorithm=algorithm):

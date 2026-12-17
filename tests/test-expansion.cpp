@@ -33,7 +33,7 @@ BasisList null_basis(int Size)
    return B;
 }
 
-void growth_test(bool Left, PostExpansionAlgorithm Algo, int Requested, int Extra, int Expected)
+void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Target, int Extra, int Expected)
 {
    auto P = null_basis(4), B = null_basis(6);
    VectorBasis V(P.GetSymmetryList());
@@ -51,17 +51,17 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int Requested, int Extr
       H(a+1,a+1) = X;
    }
    auto Original = C;
-   StatesInfo States(Requested);
+   StatesInfo States(MaxStates);
    TruncationInfo Info;
    auto Lambda = Left
-      ? TruncateExpandBasis1(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0))
-      : TruncateExpandBasis2(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0));
+      ? TruncateExpandBasis1(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0),Target)
+      : TruncateExpandBasis2(C,Env,H,Env,Algo,States,Extra,0,Info,OversamplingInfo(10,1.0),Target);
    auto Basis = Left ? C.Basis1() : C.Basis2();
    auto Name = std::string(Left ? "left " : "right ")+Algo.Name()
-      +" requested="+std::to_string(Requested)+" extra="+std::to_string(Extra);
+      +" max="+std::to_string(MaxStates)+" target="+std::to_string(Target)+" extra="+std::to_string(Extra);
    require(Basis.total_dimension() == Expected,
            Name+" expanded dimension="+std::to_string(Basis.total_dimension())+" expected="+std::to_string(Expected));
-   require(Info.KeptStates()+Info.ExtraStates() == Expected,Name+" state accounting");
+   require(Info.KeptStates() == 1 && Info.ExtraStates() == Expected-1,Name+" state accounting");
    require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,Name+" preserves the input tensor");
    auto Gram = Left ? scalar_prod(C,herm(C)) : scalar_prod(herm(C),C);
    require(norm_frob(Gram-MatrixOperator::make_identity(Basis)) < 1e-12,Name+" orthonormal expanded basis");
@@ -73,12 +73,17 @@ void growth_tests()
    {
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
       {
-         growth_test(Left,Algo,3,1,4);
-         growth_test(Left,Algo,1,1,2);
-         growth_test(Left,Algo,8,1,4);
-         growth_test(Left,Algo,3,0,1);
+         // DMRG supplies the current sweep target, subject to the available space.
+         growth_test(Left,Algo,3,3,1,4);
+         growth_test(Left,Algo,1,1,1,2);
+         growth_test(Left,Algo,8,8,1,4);
+         growth_test(Left,Algo,3,3,0,1);
+         growth_test(Left,Algo,8,2,1,3);
+         // TDVP requests just one extra state, even with a loose ceiling.
+         growth_test(Left,Algo,StatesInfo::DefaultMaxStates,0,1,2);
+         growth_test(Left,Algo,1000,0,1,2);
       }
-      growth_test(Left,PostExpansionAlgorithm::NoExpansion,3,1,1);
+      growth_test(Left,PostExpansionAlgorithm::NoExpansion,3,3,1,1);
    }
 }
 }

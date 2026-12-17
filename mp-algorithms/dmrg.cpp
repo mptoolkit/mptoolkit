@@ -310,7 +310,9 @@ DMRG::ModifyRightBasis(MatrixOperator const& U)
 TruncationInfo DMRG::TruncateAndShiftLeft(StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector)
 {
    TruncationInfo Info;
-   MatrixOperator X = TruncateExpandBasis1(*C, HamMatrices.left(), *H, HamMatrices.right(), PostExpansionAlgo, States, ExtraStates, ExtraStatesPerSector, Info, Oversampling);
+   MatrixOperator X = TruncateExpandBasis1(*C, HamMatrices.left(), *H, HamMatrices.right(), PostExpansionAlgo,
+                                           States, ExtraStates, ExtraStatesPerSector, Info, Oversampling,
+                                           States.MaxStates);
    if (Verbose > 1)
    {
       std::cerr << "Truncating left basis, states=" << Info.KeptStates() << '\n';
@@ -328,7 +330,9 @@ TruncationInfo DMRG::TruncateAndShiftLeft(StatesInfo const& States, int ExtraSta
 TruncationInfo DMRG::TruncateAndShiftRight(StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector)
 {
    TruncationInfo Info;
-   MatrixOperator X = TruncateExpandBasis2(*C, HamMatrices.left(), *H, HamMatrices.right(), PostExpansionAlgo, States, ExtraStates, ExtraStatesPerSector, Info, Oversampling);
+   MatrixOperator X = TruncateExpandBasis2(*C, HamMatrices.left(), *H, HamMatrices.right(), PostExpansionAlgo,
+                                           States, ExtraStates, ExtraStatesPerSector, Info, Oversampling,
+                                           States.MaxStates);
    if (Verbose > 1)
    {
       std::cerr << "Truncating right basis, states=" << Info.KeptStates() << '\n';

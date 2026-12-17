@@ -333,10 +333,27 @@ TruncateMixBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComp
 }
 #endif
 
+// The SVD of C determines how many states to retain. The mixed SVD chooses
+// the basis, but its oversampled vectors must not increase the retained count.
+static std::vector<EigenInfo>
+SelectMixedStates(CMatSVD const& Mixed, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info)
+{
+   DEBUG_CHECK(Mixed.end() - Mixed.begin() >= Info.KeptStates());
+   auto Pivot = Mixed.begin() + Info.KeptStates();
+   auto Additional = TruncateExtraStates(Pivot, Mixed.end(), ExtraStates, ExtraStatesPerSector, false);
+   Info.ExtraStates_ = Additional.size();
+   std::vector<EigenInfo> Result(Mixed.begin(), Pivot);
+   Result.insert(Result.end(), Additional.begin(), Additional.end());
+   return Result;
+}
+
 // Expand the Basis1 of C.
 // On exit, Result' * C' = C (up to truncation!), and C is right-orthogonal
 MatrixOperator
-TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling)
+TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
+                     OversamplingInfo Oversampling, int ExpansionTarget)
 {
    // Reshape C to m x dm
    MatrixOperator CMat = ReshapeBasis2(C);
@@ -370,8 +387,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // null space explicitly.
       CMatSVD DM(CMat);
       auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      // If fewer states were retained, use the shortfall for expansion.
-      ExtraStates += std::max(States.MaxStates - Info.KeptStates(), 0);
+      ExtraStates += std::max(ExpansionTarget - Info.KeptStates(), 0);
       MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
       R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());
 
@@ -412,10 +428,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // The 'mixing' strategy:
-         // First round SVD to m+k states.
-         // Construct another k states in the tangent space of the first m states (or tangent space of m+k?)
-         // Mix these into the first round matrix with a weight equal to g * weight of final k states, for some constant g
+         // Weight the mixing term by the discarded weight of C.
          double Trunc = Info.TruncationError();
          if (Trunc == 0)
             Trunc = Info.SmallestKeptEigenvalue();
@@ -432,13 +445,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
          X *= g*std::sqrt(Trunc)/norm_frob(X);
          MatrixOperator CX = tensor_col_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Right);
-         auto DMPivot = TruncateFixTruncationErrorRelative(ExpandDM.begin(), ExpandDM.end(), States, Info);
-         auto AdditionalStates = TruncateExtraStates(DMPivot, ExpandDM.end(), ExtraStates, ExtraStatesPerSector, false);
-         Info.ExtraStates_ = AdditionalStates.size();
-         // make the list of m+k states
-         std::vector<EigenInfo> KeptStates(ExpandDM.begin(), DMPivot);
-         KeptStates.insert(KeptStates.end(), AdditionalStates.begin(), AdditionalStates.end());
-         // Construct the new kept states
+         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
          MatrixOperator QExpand = ExpandDM.ConstructRightVectors(KeptStates.begin(), KeptStates.end());
          R = ReshapeFromBasis2(QExpand, C.LocalBasis(), C.Basis2());
       }
@@ -529,7 +536,10 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
 // Apply subspace expansion / truncation on the right (C.Basis2()).
 // On exit, C' * Result' = C (up to truncation!), and C' is left-orthogonal
 MatrixOperator
-TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling)
+TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
+                     OversamplingInfo Oversampling, int ExpansionTarget)
 {
    // Reshape C to dm x m
    MatrixOperator CMat = ReshapeBasis1(C);
@@ -564,8 +574,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // null space explicitly.
       CMatSVD DM(CMat);
       auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      // If fewer states were retained, use the shortfall for expansion.
-      ExtraStates += std::max(States.MaxStates - Info.KeptStates(), 0);
+      ExtraStates += std::max(ExpansionTarget - Info.KeptStates(), 0);
       MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
       L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
 
@@ -612,10 +621,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // The 'mixing' strategy:
-         // First round SVD to m+k states.
-         // Construct another k states in the tangent space of the first m states (or tangent space of m+k?)
-         // Mix these into the first round matrix with a weight equal to g * weight of final k states, for some constant g
+         // Weight the mixing term by the discarded weight of C.
          double Trunc = Info.TruncationError();
          if (Trunc == 0)
             Trunc = Info.SmallestKeptEigenvalue();
@@ -629,13 +635,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
          X *= g*std::sqrt(Trunc)/norm_frob(X);
          MatrixOperator CX = tensor_row_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Left);
-         auto DMPivot = TruncateFixTruncationErrorRelative(ExpandDM.begin(), ExpandDM.end(), States, Info);
-         auto AdditionalStates = TruncateExtraStates(DMPivot, ExpandDM.end(), ExtraStates, ExtraStatesPerSector, false);
-         Info.ExtraStates_ = AdditionalStates.size();
-         // make the list of m+k states
-         std::vector<EigenInfo> KeptStates(ExpandDM.begin(), DMPivot);
-         KeptStates.insert(KeptStates.end(), AdditionalStates.begin(), AdditionalStates.end());
-         // Construct the new kept states
+         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
          MatrixOperator QExpand = ExpandDM.ConstructLeftVectors(KeptStates.begin(), KeptStates.end());
          L = ReshapeFromBasis1(QExpand, C.LocalBasis(), C.Basis1());
       }

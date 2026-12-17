@@ -31,7 +31,8 @@ jobs:
       run: |
         cmake --build build --parallel 2 --target \
           testexponential test-kondo test-check-ortho-fixtures mp-check-ortho \
-          test-expansion mp-dmrg mp-construct spinchain-u1
+          test-expansion mp-dmrg mp-construct spinchain-u1 \
+          mp-tdvp mp-itdvp mp-ibc-create mp-ibc-tdvp
     - name: Run CTest
       working-directory: build
       run: ctest --output-on-failure

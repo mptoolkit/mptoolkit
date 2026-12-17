@@ -642,8 +642,17 @@ add_test(NAME algorithms.dmrg-expansion-defaults
           --construct "$<TARGET_FILE:mp-construct>"
           --model "$<TARGET_FILE:spinchain-u1>"
 )
+add_test(NAME algorithms.tdvp-expansion
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/tdvp_expansion.py"
+          --tdvp "$<TARGET_FILE:mp-tdvp>"
+          --itdvp "$<TARGET_FILE:mp-itdvp>"
+          --ibc-tdvp "$<TARGET_FILE:mp-ibc-tdvp>"
+          --ibc-create "$<TARGET_FILE:mp-ibc-create>"
+          --construct "$<TARGET_FILE:mp-construct>"
+          --model "$<TARGET_FILE:spinchain-u1>"
+)
 set_tests_properties(algorithms.expansion-oversampling algorithms.expansion-growth
-                     algorithms.dmrg-expansion-defaults PROPERTIES
+                     algorithms.dmrg-expansion-defaults algorithms.tdvp-expansion PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_NUM_THREADS=1"
 )

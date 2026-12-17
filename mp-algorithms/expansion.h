@@ -68,16 +68,26 @@ struct OversamplingInfo
 
 std::ostream& operator<<(std::ostream& out, OversamplingInfo const& x);
 
+// For RSVD, range finding and mixing, a sweep can request an ExpansionTarget.
+// Add any shortfall after truncation to ExtraStates. The default (zero) leaves
+// adaptive solvers such as TDVP independent of the truncation ceiling.
+//
 // Expand the Basis1 of C.
 // On exit, Result' * C' = C (up to truncation!), and C is right-orthogonal
 MatrixOperator
-TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling);
+TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
+                     OversamplingInfo Oversampling, int ExpansionTarget = 0);
 
 
 // Apply subspace expansion / truncation on the right (C.Basis2()).
 // On exit, C' * Result' = C (up to truncation!), and C' is left-orthogonal
 MatrixOperator
-TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling);
+TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info,
+                     OversamplingInfo Oversampling, int ExpansionTarget = 0);
 
 // Pre-expand Basis 2 of C, by adding vectors to the right-ortho Basis1() of R.
 // Returns the expansion vectors in the basis of R.
