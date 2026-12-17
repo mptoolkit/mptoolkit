@@ -76,6 +76,9 @@ struct PostExpansionRequest
    int ExtraStatesPerSector;
    int ExpansionTarget = 0;
    int Increment = 0;
+
+   // Global request before sector minima and limits on available directions.
+   int Count(StatesInfo const& States, TruncationInfo const& Info, bool FullBasis) const;
 };
 
 // Expand the Basis1 of C.

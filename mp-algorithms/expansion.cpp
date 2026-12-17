@@ -333,21 +333,20 @@ TruncateMixBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComp
 }
 #endif
 
-// A small bond can exhaust its spectrum before reaching the sweep target.
-// Only suppress scheduled growth when the relative cutoff actually discarded
-// weight. Use the same threshold as TruncateFixTruncationErrorRelative.
-static int
-PostExpansionCount(PostExpansionRequest Request, StatesInfo const& States, TruncationInfo const& Info,
-                   bool FullBasis)
+// See docs/dmrg-schedules.md. Only the total discarded weight sets an
+// accuracy goal. Filtering individual numerical zeros with -d leaves the
+// schedule in force. Use the same comparison as TruncateFixTruncationErrorRelative.
+int
+PostExpansionRequest::Count(StatesInfo const& States, TruncationInfo const& Info, bool FullBasis) const
 {
    if (States.TruncationCutoff > 0 && Info.LargestDiscardedEigenvalue() > 0
        && Info.KeptWeight() >= Info.TotalWeight() * (1.0 - States.TruncationCutoff))
-      return Request.ExtraStates;
+      return ExtraStates;
 
-   int Extra = Request.ExtraStates + Request.Increment;
+   int Extra = ExtraStates + Increment;
    // RSVD, range finding and mixing use a thin SVD and can grow into the shortfall.
-   if (!FullBasis)
-      Extra += std::max(Request.ExpansionTarget - Info.KeptStates(), 0);
+   if (!FullBasis && (Extra > 0 || States.KeepZeroEigenvalues()))
+      Extra += std::max(ExpansionTarget - Info.KeptStates(), 0);
    return Extra;
 }
 
@@ -387,7 +386,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
    MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
    StateComponent R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());
 
-   int ExtraStates = PostExpansionCount(Request, States, Info, FullBasis);
+   int ExtraStates = Request.Count(States, Info, FullBasis);
    int ExtraStatesPerSector = Request.ExtraStatesPerSector;
    if (Algo == PostExpansionAlgorithm::NoExpansion || (ExtraStates <= 0 && !States.KeepZeroEigenvalues()))
    {
@@ -552,7 +551,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
    MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
    StateComponent L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
 
-   int ExtraStates = PostExpansionCount(Request, States, Info, FullBasis);
+   int ExtraStates = Request.Count(States, Info, FullBasis);
    int ExtraStatesPerSector = Request.ExtraStatesPerSector;
    if (Algo == PostExpansionAlgorithm::NoExpansion || (ExtraStates <= 0 && !States.KeepZeroEigenvalues()))
    {

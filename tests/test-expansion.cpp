@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Ian McCulloch <ian@qusim.net>
 // Distributed under the GNU General Public License, version 3 or later.
 #include "mp-algorithms/expansion.h"
+#include "mp-algorithms/stateslist.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -67,8 +68,63 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Targ
    require(norm_frob(Gram-MatrixOperator::make_identity(Basis)) < 1e-12,Name+" orthonormal expanded basis");
 }
 
+void schedule_tests()
+{
+   // Examples from docs/dmrg-schedules.md, including adjacent z directives
+   // and a return to normal growth between two tapers.
+   require(StatesList("10*2..40x2z").TaperFactors() == std::vector<double>{1,1,0.5,0},
+           "only the extra sweeps at the target taper");
+   require(StatesList("100x3z").TaperFactors() == std::vector<double>{2.0/3,1.0/3,0},
+           "three-step taper");
+   require(StatesList("100z,100z,200,200x2z").TaperFactors() == std::vector<double>{0.5,0,1,0.5,0},
+           "independent runs of marked sweeps");
+
+   // The worked example in docs/dmrg-schedules.md. Build a spectrum
+   // with 20 dominant weights and vary only the tail and the cutoffs.
+   SymmetryList SL("Null:Null");
+   QuantumNumber Q(SL);
+   StatesInfo States(300);
+   PostExpansionRequest Request{30,0,300,100};
+   TruncationInfo Info;
+   auto count = [&](double r, double d, std::initializer_list<double> Tail)
+   {
+      States.TruncationCutoff = r;
+      States.EigenvalueCutoff = d;
+      std::vector<EigenInfo> Spectrum;
+      for (int i = 0; i < 20; ++i)
+         Spectrum.emplace_back(0.05,0,i,Q);
+      for (double Weight : Tail)
+         Spectrum.emplace_back(Weight,0,int(Spectrum.size()),Q);
+      TruncateFixTruncationErrorRelative(Spectrum.begin(),Spectrum.end(),States,Info);
+      require(Info.KeptStates() == 20,"expected 20 retained states");
+      return Request.Count(States,Info,false);
+   };
+   require(count(-1,1e-30,{}) == 410,"exhausted spectrum");
+   require(Request.Count(States,Info,true) == 130,"full SVD has no shortfall");
+   require(count(1e-6,1e-30,{0}) == 410,"exact zeros leave growth enabled");
+   require(count(1e-6,1e-30,{2e-7,2e-7,2e-7,2e-7}) == 30,"total weight goal met");
+   require(Request.Count(States,Info,true) == 30,"accuracy goal also suppresses advance growth for full SVD");
+   require(count(-1,1e-10,{6e-11}) == 410,"individual cutoff alone permits scheduled growth");
+   require(count(1e-12,1e-10,{6e-11}) == 410,"individual cutoff stops before accuracy goal");
+   require(count(1e-6,1e-10,{6e-11}) == 30,"both cutoffs met");
+
+   // For an unnormalized spectrum the last state weighs exactly one quarter.
+   // An accuracy goal met at the count limit still suppresses advance growth.
+   std::vector<EigenInfo> Spectrum{{3.0,0,0,Q},{1.0,0,1,Q}};
+   States.MaxStates = 1;
+   States.EigenvalueCutoff = 0;
+   States.TruncationCutoff = 0.25;
+   Request.ExpansionTarget = 1;
+   TruncateFixTruncationErrorRelative(Spectrum.begin(),Spectrum.end(),States,Info);
+   require(Request.Count(States,Info,false) == 30,"accuracy goal met at count limit");
+   States.TruncationCutoff = 0.2;
+   TruncateFixTruncationErrorRelative(Spectrum.begin(),Spectrum.end(),States,Info);
+   require(Request.Count(States,Info,false) == 130,"count limit alone permits advance growth");
+}
+
 void growth_tests()
 {
+   schedule_tests();
    for (bool Left : {false,true})
    {
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})

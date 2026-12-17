@@ -169,7 +169,7 @@ int main(int argc, char** argv)
       int MaxStates = 100000;
       double MixFactor = 0.01;
       bool TwoSite = false;
-      int NumSweeps = 10;
+      int NumSweeps = 1;
       double TruncCutoff = 0;
       double EigenCutoff = -1;
       int SubspaceSize = 30;
@@ -214,7 +214,7 @@ int main(int argc, char** argv)
          ("maxtol", prog_opt::value(&MaxTol),
           FormatDefault("Maximum tolerance of the eigensolver", MaxTol).c_str())
          ("sweeps,s", prog_opt::value(&NumSweeps),
-          FormatDefault("Number of half-sweeps to perform", NumSweeps).c_str())
+          "Repeat a single schedule entry for this many half-sweeps")
          ("Solver,S", prog_opt::value(&Solver),
           FormatDefault("Eigensolver to use; choices are "
                         + LocalEigensolver::Solver::ListAvailable(), Solver).c_str())
@@ -324,22 +324,14 @@ int main(int argc, char** argv)
 
       std::cout << "3S expansion mixing coefficient: " << MixFactor << std::endl;
       std::cout << "Number of Lanczos iterations: " << NumIter << std::endl;
-      std::cout << "Number of half-sweeps: " << NumSweeps << std::endl;
+      std::cout << "Number of half-sweeps: " << MyStates.size() << std::endl;
       std::cout << "Using solver: " << Solver << std::endl;
 
-      int ZeroEnvCount = 0;;
-      double ModFactor = 1;
+      auto const Taper = MyStates.TaperFactors();
       for (int Sweeps = 0; Sweeps < MyStates.size(); ++Sweeps)
       {
          SInfo.MaxStates = MyStates[Sweeps].NumStates;
-         if (MyStates[Sweeps].ZeroEnv)
-         {
-            ++ZeroEnvCount;
-            int ZeroEnvRemain = 0;
-            for (int s = Sweeps+1; s < MyStates.size() && MyStates[s].ZeroEnv; ++s)
-               ++ZeroEnvRemain;
-            ModFactor = double(ZeroEnvRemain) / double(ZeroEnvRemain+ZeroEnvCount);
-         }
+         double const ModFactor = Taper[Sweeps];
 
          if (Sweeps % 2 == 0)
             SweepLeft(dmrg, SInfo, MixFactor*ModFactor);

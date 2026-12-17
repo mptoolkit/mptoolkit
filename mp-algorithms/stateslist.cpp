@@ -471,6 +471,27 @@ StatesList::Repeat(int n)
    }
 }
 
+std::vector<double>
+StatesList::TaperFactors() const
+{
+   std::vector<double> Factors(size(), 1.0);
+   for (int i = 0; i < size(); )
+   {
+      if (!Info[i].ZeroEnv)
+      {
+         ++i;
+         continue;
+      }
+      int End = i + 1;
+      while (End < size() && Info[End].ZeroEnv)
+         ++End;
+      int const Length = End - i;
+      for (; i < End; ++i)
+         Factors[i] = double(End - i - 1) / Length;
+   }
+   return Factors;
+}
+
 std::ostream& operator<<(std::ostream& out, StatesList const& States)
 {
    out << "Number of sweeps: " << States.size() << '\n'

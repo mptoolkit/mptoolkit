@@ -73,14 +73,34 @@ class ExpansionDefaults(unittest.TestCase):
                     self.assertTrue(extras, rows)
                     self.assertEqual(max(extras), allowance, rows)
 
+    def test_eigenvalue_filter_leaves_scheduled_growth_enabled(self):
+        # A single-weight filter can stop the SVD with more discarded
+        # weight than requested by -r. Sweep 3 still prepares for 40.
+        for options in ((), ("-r", "1e-12")):
+            with self.subTest(options=options):
+                rows = self.sweep_counts("20x3,40", "-d", "1e-4", *options)
+                self.assertTrue(any(s == 3 and k < 20 and err > 1e-12 and x > 2
+                                    for s, k, x, err in rows), rows)
+
     def test_taper_scales_the_target_without_changing_truncation(self):
-        rows = self.sweep_counts("8x2,8x2z")
+        rows = self.sweep_counts("8x2,8x2z,8")
         # The half-weight sweep can keep eight, but only fills a shortfall
         # to four in addition to its one proportional extra state.
         half = [(k, x) for s, k, x, _ in rows if s == 3]
         self.assertTrue(any(k > 4 for k, _ in half))
         self.assertTrue(all(x <= 1 + max(4 - k, 0) for k, x in half), half)
         self.assertEqual({x for s, _, x, _ in rows if s == 4}, {0})
+        self.assertTrue(any(s == 5 and x > 0 for s, _, x, _ in rows))
+
+    def test_zero_taper_also_stops_pre_expansion(self):
+        self.run_tool(ARGS.construct, "-l", "lat", "-o", "psi", "--finite",
+                      ":".join(["0.5:-0.5"] * 4))
+        output = self.run_tool(ARGS.dmrg, "-w", "psi", "-H", "lat:H_J1", "-m", "8z,8",
+                               "--pre", "rsvd", "--pre-factor", "0", "--pre-sector", "0", "--post", "none")
+        self.assertIn("Number of half-sweeps: 2\n", output)
+        rows = re.findall(r"^Sweep=(\d+) .* Env=(\d+)", output, re.MULTILINE)
+        self.assertEqual({int(env) for s, env in rows if s == "1"}, {1}, output)
+        self.assertTrue(any(s == "2" and int(env) > 1 for s, env in rows), output)
 
     def test_algorithm_sector_defaults(self):
         for algorithm, sector in (("fullsvd", 1), ("rsvd", 1), ("range", 0), ("random", 0)):
