@@ -333,46 +333,67 @@ TruncateMixBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComp
 }
 #endif
 
+// See docs/dmrg-schedules.md. Only the total discarded weight sets an
+// accuracy goal. Filtering individual numerical zeros with -d leaves the
+// schedule in force. Use the same comparison as TruncateFixTruncationErrorRelative.
+int
+PostExpansionRequest::Count(StatesInfo const& States, TruncationInfo const& Info, bool FullBasis) const
+{
+   if (States.TruncationCutoff > 0 && Info.LargestDiscardedEigenvalue() > 0
+       && Info.KeptWeight() >= Info.TotalWeight() * (1.0 - States.TruncationCutoff))
+      return ExtraStates;
+
+   int Extra = ExtraStates + Increment;
+   // RSVD, range finding and mixing use a thin SVD and can grow into the shortfall.
+   if (!FullBasis && Extra > 0)
+      Extra += std::max(ExpansionTarget - Info.KeptStates(), 0);
+   return Extra;
+}
+
+// The SVD of C determines how many states to retain. The mixed SVD chooses
+// the basis, but its oversampled vectors must not increase the retained count.
+static std::vector<EigenInfo>
+SelectMixedStates(CMatSVD const& Mixed, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info)
+{
+   DEBUG_CHECK(Mixed.end() - Mixed.begin() >= Info.KeptStates());
+   auto Pivot = Mixed.begin() + Info.KeptStates();
+   auto Additional = TruncateExtraStates(Pivot, Mixed.end(), ExtraStates, ExtraStatesPerSector, false);
+   Info.ExtraStates_ = Additional.size();
+   std::vector<EigenInfo> Result(Mixed.begin(), Pivot);
+   Result.insert(Result.end(), Additional.begin(), Additional.end());
+   return Result;
+}
+
 // Expand the Basis1 of C.
 // On exit, Result' * C' = C (up to truncation!), and C is right-orthogonal
 MatrixOperator
-TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling)
+TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling)
 {
    // Reshape C to m x dm
    MatrixOperator CMat = ReshapeBasis2(C);
 
-   // R is the right-orthogonal A-matrix of states to keep.  The algorithms below obtain R in different ways.
-   StateComponent R;
-
-   // If we don't need to increase the basis size then we can do a 'fast path' that avoids constructing the null space.
-   // We can do that if there is no basis expansion and (either the number of states to keep is not larger than the
-   // current number of states, OR the StatesInfo specifies that we don't keep zero eigenvalues).
-   // Question of what to do if ExtraStates == 0, but ExtraStatesPerSector > 0.  We interpret this to mean that
-   // we only want to keep any extra states all if ExtraStates > 0, so we do nothing in this case.
-   if (ExtraStates <= 0 && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
-   {
+   // A full SVD may still be needed to retain zero eigenvalues at zero expansion.
+   if (Request.ExtraStates + Request.Increment <= 0
+       && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
       Algo = PostExpansionAlgorithm::NoExpansion;
-   }
 
-   if (Algo == PostExpansionAlgorithm::NoExpansion)
+   // Only full SVD and random expansion need an explicit null space.
+   bool const FullBasis = Algo == PostExpansionAlgorithm::SVD || Algo == PostExpansionAlgorithm::Random;
+   CMatSVD DM(CMat, FullBasis ? CMatSVD::Right : CMatSVD::Both);
+   auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
+   MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
+   StateComponent R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());
+
+   int ExtraStates = Request.Count(States, Info, FullBasis);
+   int ExtraStatesPerSector = Request.ExtraStatesPerSector;
+   if (Algo == PostExpansionAlgorithm::NoExpansion || ExtraStates <= 0)
    {
-      CMatSVD DM(CMat);
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
-      R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());
       Info.ExtraStates_ = 0;
    }
    else if (Algo == PostExpansionAlgorithm::RSVD || Algo == PostExpansionAlgorithm::RangeFinding || Algo == PostExpansionAlgorithm::Mixing)
    {
-      // We can do a thin SVD here.  In the no expansion case we just do the basic truncation and we are done.
-      // In the fastrangefinding algorithm we implicitly use the full space of m*d states, but project out
-      // the kept states.  The arrangement of contractions means that this is faster than constructing the
-      // null space explicitly.
-      CMatSVD DM(CMat);
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
-      R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());
-
       SimpleOperator P = ProjectRemoveFirstLast(LeftHam.LocalBasis());
       SimpleOperator W = ConstructWeights(local_prod(P, LeftHam));
 
@@ -410,10 +431,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // The 'mixing' strategy:
-         // First round SVD to m+k states.
-         // Construct another k states in the tangent space of the first m states (or tangent space of m+k?)
-         // Mix these into the first round matrix with a weight equal to g * weight of final k states, for some constant g
+         // Weight the mixing term by the discarded weight of C.
          double Trunc = Info.TruncationError();
          if (Trunc == 0)
             Trunc = Info.SmallestKeptEigenvalue();
@@ -430,13 +448,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
          X *= g*std::sqrt(Trunc)/norm_frob(X);
          MatrixOperator CX = tensor_col_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Right);
-         auto DMPivot = TruncateFixTruncationErrorRelative(ExpandDM.begin(), ExpandDM.end(), States, Info);
-         auto AdditionalStates = TruncateExtraStates(DMPivot, ExpandDM.end(), ExtraStates, ExtraStatesPerSector, false);
-         Info.ExtraStates_ = AdditionalStates.size();
-         // make the list of m+k states
-         std::vector<EigenInfo> KeptStates(ExpandDM.begin(), DMPivot);
-         KeptStates.insert(KeptStates.end(), AdditionalStates.begin(), AdditionalStates.end());
-         // Construct the new kept states
+         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
          MatrixOperator QExpand = ExpandDM.ConstructRightVectors(KeptStates.begin(), KeptStates.end());
          R = ReshapeFromBasis2(QExpand, C.LocalBasis(), C.Basis2());
       }
@@ -460,16 +472,9 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
          OrthogonalizeBasis1_LQ(R);  // additional orthogonalization step, ensure vectors are all orthogonal
       }
    }
-   else if (Algo == PostExpansionAlgorithm::SVD || Algo == PostExpansionAlgorithm::Random)
+   else if (FullBasis)
    {
-      // The SVD, rangefinding, and random algorithms differ only by rangefinding using a randomized SVD.
-      // We need to calculate the null space, so we want all of the right singular vectors
-      CMatSVD DM(CMat, CMatSVD::Right);
-
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator VKeep = DM.ConstructRightVectors(DM.begin(), DMPivot);
       MatrixOperator VDiscard = DM.ConstructRightVectors(DMPivot, DM.end());
-      R = ReshapeFromBasis2(VKeep, C.LocalBasis(), C.Basis2());         // kept states in right ortho form
       StateComponent RNull = ReshapeFromBasis2(VDiscard, C.LocalBasis(), C.Basis2());  // discarded states in right ortho form
 
       // Get QExpand, which is the projection from (discarded_states, states_to_expand)
@@ -527,44 +532,33 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
 // Apply subspace expansion / truncation on the right (C.Basis2()).
 // On exit, C' * Result' = C (up to truncation!), and C' is left-orthogonal
 MatrixOperator
-TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling)
+TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling)
 {
    // Reshape C to dm x m
    MatrixOperator CMat = ReshapeBasis1(C);
 
-   // L is the left-orthogonal A-matrix of states to keep.  The algorithms below obtain L in different ways.
-   StateComponent L;
-
-   // If we don't need to increase the basis size then we can do a 'fast path' that avoids constructing the null space.
-   // We can do that if there is no basis expansion and (either the number of states to keep is not larger than the
-   // current number of states, OR the StatesInfo specifies that we don't keep zero eigenvalues).
-   if (ExtraStates <= 0 && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
-   {
+   // A full SVD may still be needed to retain zero eigenvalues at zero expansion.
+   if (Request.ExtraStates + Request.Increment <= 0
+       && !(States.KeepZeroEigenvalues() && States.MaxStates > C.Basis2().total_dimension()))
       Algo = PostExpansionAlgorithm::NoExpansion;
-   }
 
-   if (Algo == PostExpansionAlgorithm::NoExpansion)
+   // Only full SVD and random expansion need an explicit null space.
+   bool const FullBasis = Algo == PostExpansionAlgorithm::SVD || Algo == PostExpansionAlgorithm::Random;
+   CMatSVD DM(CMat, FullBasis ? CMatSVD::Left : CMatSVD::Both);
+   auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
+   MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
+   StateComponent L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
+
+   int ExtraStates = Request.Count(States, Info, FullBasis);
+   int ExtraStatesPerSector = Request.ExtraStatesPerSector;
+   if (Algo == PostExpansionAlgorithm::NoExpansion || ExtraStates <= 0)
    {
-      CMatSVD DM(CMat);
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
-      L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
       Info.ExtraStates_ = 0;
    }
    else if (Algo == PostExpansionAlgorithm::RSVD || Algo == PostExpansionAlgorithm::RangeFinding || Algo == PostExpansionAlgorithm::Mixing)
    {
-      // if we're range-finding, reset the Oversampling to zero
-      if (Algo == PostExpansionAlgorithm::RangeFinding)
-         Oversampling = OversamplingInfo();
-      // We can do a thin SVD here.  In the no expansion case we just do the basic truncation and we are done.
-      // In the fastrangefinding algorithm we implicitly use the full space of m*d states, but project out
-      // the kept states.  The arrangement of contractions means that this is faster than constructing the
-      // null space explicitly.
-      CMatSVD DM(CMat);
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
-      L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
-
       SimpleOperator P = ProjectRemoveFirstLast(RightHam.LocalBasis());
       SimpleOperator W = ConstructWeights(local_prod(P, RightHam));
 
@@ -608,10 +602,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // The 'mixing' strategy:
-         // First round SVD to m+k states.
-         // Construct another k states in the tangent space of the first m states (or tangent space of m+k?)
-         // Mix these into the first round matrix with a weight equal to g * weight of final k states, for some constant g
+         // Weight the mixing term by the discarded weight of C.
          double Trunc = Info.TruncationError();
          if (Trunc == 0)
             Trunc = Info.SmallestKeptEigenvalue();
@@ -625,13 +616,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
          X *= g*std::sqrt(Trunc)/norm_frob(X);
          MatrixOperator CX = tensor_row_sum(CMat, X);
          CMatSVD ExpandDM(CX, CMatSVD::Left);
-         auto DMPivot = TruncateFixTruncationErrorRelative(ExpandDM.begin(), ExpandDM.end(), States, Info);
-         auto AdditionalStates = TruncateExtraStates(DMPivot, ExpandDM.end(), ExtraStates, ExtraStatesPerSector, false);
-         Info.ExtraStates_ = AdditionalStates.size();
-         // make the list of m+k states
-         std::vector<EigenInfo> KeptStates(ExpandDM.begin(), DMPivot);
-         KeptStates.insert(KeptStates.end(), AdditionalStates.begin(), AdditionalStates.end());
-         // Construct the new kept states
+         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
          MatrixOperator QExpand = ExpandDM.ConstructLeftVectors(KeptStates.begin(), KeptStates.end());
          L = ReshapeFromBasis1(QExpand, C.LocalBasis(), C.Basis1());
       }
@@ -657,16 +642,9 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
          OrthogonalizeBasis2_QR(L);
       }
    }
-   else if (Algo == PostExpansionAlgorithm::SVD || Algo == PostExpansionAlgorithm::Random)
+   else if (FullBasis)
    {
-      // The SVD, rangefinding, and randokm algorithms differ only by rangefinding using a randomized SVD.
-      // We need to calculate the null space, so we want all of the left singular vectors
-      CMatSVD DM(CMat, CMatSVD::Left);
-
-      auto DMPivot = TruncateFixTruncationErrorRelative(DM.begin(), DM.end(), States, Info);
-      MatrixOperator UKeep = DM.ConstructLeftVectors(DM.begin(), DMPivot);
       MatrixOperator UDiscard = DM.ConstructLeftVectors(DMPivot, DM.end());
-      L = ReshapeFromBasis1(UKeep, C.LocalBasis(), C.Basis1());
       StateComponent LNull = ReshapeFromBasis1(UDiscard, C.LocalBasis(), C.Basis1());
 
       // Get QExpand, which is the projection from (discarded_states, states_to_expand)

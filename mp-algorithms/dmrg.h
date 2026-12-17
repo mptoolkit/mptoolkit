@@ -75,8 +75,8 @@ class DMRG
       // get the current wavefunction
       FiniteWavefunctionLeft Wavefunction() const;
 
-      TruncationInfo TruncateAndShiftLeft(StatesInfo const& SInfo, int ExtraStates, int ExtraStatesPerSector);
-      TruncationInfo TruncateAndShiftRight(StatesInfo const& SInfo, int ExtraStates, int ExtraStatesPerSector);
+      TruncationInfo TruncateAndShiftLeft(StatesInfo const& SInfo, PostExpansionRequest Request);
+      TruncationInfo TruncateAndShiftRight(StatesInfo const& SInfo, PostExpansionRequest Request);
 
       // Pre-expansion: expand the environment basis to that it contains at least StatesWanted states, if possible.
       // Returns the actual environment size.

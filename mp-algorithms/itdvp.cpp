@@ -149,7 +149,7 @@ iTDVP::OrthogonalizeLeftmostSite()
 
    TruncationInfo Info;
    MatrixOperator X = TruncateExpandBasis1(*C, HamL.back(), *H, HamR.front(), PostExpansionAlgo,
-                                           SInfo, ExtraStates, PostExpandPerSector, Info, Oversampling);
+                                           SInfo, {ExtraStates, PostExpandPerSector}, Info, Oversampling);
 
    if (Verbose > 1)
    {
@@ -191,7 +191,7 @@ iTDVP::OrthogonalizeRightmostSite()
 
    TruncationInfo Info;
    MatrixOperator X = TruncateExpandBasis2(*C, HamL.back(), *H, HamR.front(), PostExpansionAlgo,
-                                           SInfo, ExtraStates, PostExpandPerSector, Info, Oversampling);
+                                           SInfo, {ExtraStates, PostExpandPerSector}, Info, Oversampling);
 
    if (Verbose > 1)
    {

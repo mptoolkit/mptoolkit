@@ -95,6 +95,9 @@ class StatesList
       // Repeat the previous sweep n times, including the existing sweep.
       void Repeat(int n);
 
+      // Each consecutive run of z sweeps tapers independently to zero.
+      std::vector<double> TaperFactors() const;
+
       int size() const { return Info.size(); }
 
       StateParams const& operator[](int i) const { return Info[i]; }

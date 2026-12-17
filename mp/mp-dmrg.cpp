@@ -60,6 +60,7 @@ struct ExpansionInfo
 
 ExpansionInfo operator*(ExpansionInfo e, double factor)
 {
+   e.IncrementFactor *= factor;
    e.ExpandFactor *= factor;
    e.ExpandPerSector = int(std::round(e.ExpandPerSector * factor));
    return e;
@@ -71,7 +72,7 @@ std::ostream& operator<<(std::ostream& out, ExpansionInfo const& Info)
    return out;
 }
 
-void SweepRight(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const& PreExpand, ExpansionInfo const& PostExpand, int NumStatesKeepNext)
+void SweepRight(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const& PreExpand, PostExpansionRequest PostExpand)
 {
    dmrg.StartSweep();
    while (dmrg.Site() < dmrg.size()-1)
@@ -86,8 +87,7 @@ void SweepRight(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const&
          CurrentEnvStates = dmrg.ExpandRightEnvironment(CurrentEnvStates+ExtraStates, PreExpand.ExpandPerSector);
       }
       dmrg.Solve();
-      int Delta = int(std::ceil(PostExpand.IncrementFactor*std::max(NumStatesKeepNext-DesiredStates, 0) + PostExpand.ExpandFactor*States.MaxStates));
-      TruncationInfo Info = dmrg.TruncateAndShiftRight(States, Delta, PostExpand.ExpandPerSector);
+      TruncationInfo Info = dmrg.TruncateAndShiftRight(States, PostExpand);
       std::cout << "Sweep=" << dmrg.TotalNumSweeps
          << " Site=" << dmrg.Site()-1  // -1 since we've already moved on to the next site
          << " Energy=" << formatting::format_complex(dmrg.Solver().LastEnergy())
@@ -113,7 +113,7 @@ void SweepRight(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const&
    std::cout << "Sweep fidelity loss: " << (1.0 - dmrg.LastSweepFidelity) << '\n';
 }
 
-void SweepLeft(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const& PreExpand, ExpansionInfo const& PostExpand, int NumStatesKeepNext)
+void SweepLeft(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const& PreExpand, PostExpansionRequest PostExpand)
 {
    dmrg.StartSweep();
    while (dmrg.Site() > 0)
@@ -128,8 +128,7 @@ void SweepLeft(FiniteDMRG& dmrg, StatesInfo const& States, ExpansionInfo const& 
          CurrentEnvStates = dmrg.ExpandLeftEnvironment(CurrentEnvStates+ExtraStates, PreExpand.ExpandPerSector);
       }
       dmrg.Solve();
-      int Delta = int(std::ceil(PostExpand.IncrementFactor*std::max(NumStatesKeepNext-DesiredStates, 0) + PostExpand.ExpandFactor*States.MaxStates));
-      TruncationInfo Info = dmrg.TruncateAndShiftLeft(States, Delta, PostExpand.ExpandPerSector);
+      TruncationInfo Info = dmrg.TruncateAndShiftLeft(States, PostExpand);
       std::cout << "Sweep=" << dmrg.TotalNumSweeps
          << " Site=" << dmrg.Site()+1       // +1 since we've already moved on to the next site
          << " Energy=" << formatting::format_complex(dmrg.Solver().LastEnergy())
@@ -166,7 +165,7 @@ int main(int argc, char** argv)
       int MinIter = 4;
       int MaxStates = 100000;
       bool TwoSite = false;
-      int NumSweeps = 10;
+      int NumSweeps = 1;
       double TruncCutoff = -1;
       double EigenCutoff = 1e-30;
       int SubspaceSize = 30;
@@ -195,7 +194,7 @@ int main(int argc, char** argv)
       PreExpand.ExpandPerSector = 0;
 
       PostExpand.IncrementFactor = 1.0;
-      PostExpand.ExpandFactor = 0.05;
+      PostExpand.ExpandFactor = 0.1;
       PostExpand.ExpandPerSector = 0;
 
       std::cout.precision(14);
@@ -234,7 +233,7 @@ int main(int argc, char** argv)
          ("maxtol", prog_opt::value(&MaxTol),
           FormatDefault("Maximum tolerance of the eigensolver", MaxTol).c_str())
          ("sweeps,s", prog_opt::value(&NumSweeps),
-          FormatDefault("Number of half-sweeps to perform", NumSweeps).c_str())
+          "Repeat a single schedule entry for this many half-sweeps")
          ("Solver,S", prog_opt::value(&Solver),
           FormatDefault("Eigensolver to use; choices are "
                         + LocalEigensolver::Solver::ListAvailable(), Solver).c_str())
@@ -323,22 +322,22 @@ int main(int argc, char** argv)
       {
          if (dmrg.PreExpansionAlgo == PreExpansionAlgorithm::SVD || dmrg.PreExpansionAlgo == PreExpansionAlgorithm::RSVD)
          {
-            PreExpand.ExpandPerSector = 0;
+            PreExpand.ExpandPerSector = 1;
          }
          else if (dmrg.PreExpansionAlgo == PreExpansionAlgorithm::RangeFinding || dmrg.PreExpansionAlgo == PreExpansionAlgorithm::Random)
          {
-            PreExpand.ExpandPerSector = 1;
+            PreExpand.ExpandPerSector = 0;
          }
       }
       if (!vm.count("post-sector"))
       {
          if (dmrg.PostExpansionAlgo == PostExpansionAlgorithm::SVD || dmrg.PostExpansionAlgo == PostExpansionAlgorithm::RSVD)
          {
-            PostExpand.ExpandPerSector = 0;
+            PostExpand.ExpandPerSector = 1;
          }
          else if (dmrg.PostExpansionAlgo == PostExpansionAlgorithm::RangeFinding || dmrg.PostExpansionAlgo == PostExpansionAlgorithm::Random)
          {
-            PostExpand.ExpandPerSector = 1;
+            PostExpand.ExpandPerSector = 0;
          }
       }
 
@@ -371,7 +370,7 @@ int main(int argc, char** argv)
          MyStates.Repeat(NumSweeps);
       }
       std::cout << MyStates;
-      std::cout << "Number of half-sweeps: " << NumSweeps << std::endl;
+      std::cout << "Number of half-sweeps: " << MyStates.size() << std::endl;
       std::cout << "Number of Lanczos iterations: " << NumIter << std::endl;
       std::cout << "Using solver: " << Solver << std::endl;
       std::cout << "Using pre-expansion algorithm: " << dmrg.PreExpansionAlgo.Name();
@@ -382,25 +381,24 @@ int main(int argc, char** argv)
          std::cout << " with " << PostExpand;
       std::cout << std::endl;
 
-      int NumStatesKeepNext = MyStates[0].NumStates;
-      int ZeroEnvCount = 0;
-      double ModFactor = 1.0;
+      auto const Taper = MyStates.TaperFactors();
       for (int Sweeps = 0; Sweeps < MyStates.size(); ++Sweeps)
       {
          States.MaxStates = MyStates[Sweeps].NumStates;
-         if (MyStates[Sweeps].ZeroEnv)
-         {
-            ++ZeroEnvCount;
-            int ZeroEnvRemain = 0;
-            for (int s = Sweeps+1; s < MyStates.size() && MyStates[s].ZeroEnv; ++s)
-               ++ZeroEnvRemain;
-            ModFactor = double(ZeroEnvRemain) / double(ZeroEnvRemain+ZeroEnvCount);
-         }
-         NumStatesKeepNext = (!NoGreedy && Sweeps < MyStates.size()-1) ? MyStates[Sweeps+1].NumStates : MyStates[Sweeps].NumStates;
+         double const ModFactor = Taper[Sweeps];
+         // Keep the proportional allowance separate from scheduled growth.
+         // Round the combined request once, as for pre-expansion.
+         auto Post = PostExpand * ModFactor;
+         int Next = (!NoGreedy && Sweeps < MyStates.size()-1) ? MyStates[Sweeps+1].NumStates : States.MaxStates;
+         double Extra = Post.ExpandFactor * States.MaxStates;
+         double Increment = Post.IncrementFactor * std::max(Next - States.MaxStates, 0);
+         PostExpansionRequest Request{int(std::ceil(Extra)), Post.ExpandPerSector};
+         Request.ExpansionTarget = int(std::round(ModFactor * States.MaxStates));
+         Request.Increment = int(std::ceil(Extra + Increment)) - Request.ExtraStates;
          if (Sweeps % 2 == 0)
-            SweepLeft(dmrg, States, PreExpand*ModFactor, PostExpand*ModFactor, NumStatesKeepNext);
+            SweepLeft(dmrg, States, PreExpand*ModFactor, Request);
          else
-            SweepRight(dmrg, States, PreExpand*ModFactor, PostExpand*ModFactor, NumStatesKeepNext);
+            SweepRight(dmrg, States, PreExpand*ModFactor, Request);
       }
 
       // finished the iterations.

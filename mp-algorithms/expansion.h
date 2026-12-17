@@ -48,7 +48,7 @@ using PostExpansionAlgorithm = NamedEnumeration<PostExpansionTraits>;
 
 // structure to represent the 'oversampling' of the random range finding algorithm for the randomized SVD.
 // In each quantum number sector, if the desired number of states is n,
-// then over-sample to min(n+Add, n*Scale)
+// then over-sample to max(n+Add, n*Scale)
 // Recommended value of Add is 10
 // Scale should work OK from 1.0 and up.
 // ExtraPerSector is an additional 'ExtraStatesPerSector' that applies at the oversampling phase
@@ -59,7 +59,7 @@ struct OversamplingInfo
    OversamplingInfo(int Add_, double Scale_, int Extra_) : Add(Add_), Scale(Scale_), ExtraPerSector(Extra_) {}
 
    // return the actual number of vectors to use, if we want to get k accurate vectors
-   int operator()(int k) const { return std::min(k+Add, int(k*Scale+0.5)); }  // round up
+   int operator()(int k) const { return std::max(k+Add, int(k*Scale+0.5)); }  // round to nearest
 
    int Add;
    double Scale;
@@ -68,16 +68,33 @@ struct OversamplingInfo
 
 std::ostream& operator<<(std::ostream& out, OversamplingInfo const& x);
 
+// TDVP requests only the proportional and per-sector allowances. DMRG can
+// also grow towards a sweep target and prepare for the following sweep.
+struct PostExpansionRequest
+{
+   int ExtraStates;
+   int ExtraStatesPerSector;
+   int ExpansionTarget = 0;
+   int Increment = 0;
+
+   // Global request before sector minima and limits on available directions.
+   int Count(StatesInfo const& States, TruncationInfo const& Info, bool FullBasis) const;
+};
+
 // Expand the Basis1 of C.
 // On exit, Result' * C' = C (up to truncation!), and C is right-orthogonal
 MatrixOperator
-TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling);
+TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling);
 
 
 // Apply subspace expansion / truncation on the right (C.Basis2()).
 // On exit, C' * Result' = C (up to truncation!), and C' is left-orthogonal
 MatrixOperator
-TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H, StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States, int ExtraStates, int ExtraStatesPerSector, TruncationInfo& Info, OversamplingInfo Oversampling);
+TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorComponent const& H,
+                     StateComponent const& RightHam, PostExpansionAlgorithm Algo, StatesInfo const& States,
+                     PostExpansionRequest Request, TruncationInfo& Info, OversamplingInfo Oversampling);
 
 // Pre-expand Basis 2 of C, by adding vectors to the right-ortho Basis1() of R.
 // Returns the expansion vectors in the basis of R.
