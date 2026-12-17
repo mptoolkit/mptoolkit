@@ -5,12 +5,14 @@ spin and supports onsite singlet pairing. Both represent one conduction-electron
 orbital and one localized moment per site, repeated along a chain; they are
 Kondo lattices, not single-impurity models.
 
-From a configured build directory:
+From a [Release build directory](../../README.md#building-with-cmake),
+build the generators and tools used below and add them to the shell's `PATH`.
 
 ```sh
-make klm-u1su2 klm-su2
-./klm-u1su2 --Spin 1 -o klm-number.lat
-./klm-su2 --Spin 1 -o klm-paired.lat
+cmake --build . --target klm-u1su2 klm-su2 mp-construct mp-dmrg mp-expectation
+export PATH="$PWD/bin/models/Release:$PWD/bin/tools/Release:$PATH"
+klm-u1su2 --Spin 1 -o klm-number.lat
+klm-su2 --Spin 1 -o klm-paired.lat
 ```
 
 CMake discovers both generators automatically. `--Spin` (or `-S`) accepts
@@ -86,8 +88,8 @@ Substitute numerical couplings when passing an expression to a solver. For
 example, a two-site total-spin singlet with spin-1 local moments can be run as:
 
 ```sh
-./mp-construct -l klm-paired.lat -o psi --finite '(0)empty(1)empty(0)'
-./mp-dmrg -w psi -H 'klm-paired.lat:H_t+H_K+0.2*H_J-0.3*H_N+0.4*H_Delta' -m 40x8
+mp-construct -l klm-paired.lat -o psi --finite '(0)empty(1)empty(0)'
+mp-dmrg -w psi -H 'klm-paired.lat:H_t+H_K+0.2*H_J-0.3*H_N+0.4*H_Delta' -m 40x8
 ```
 
 The chemical-potential convention above is **-mu N**; use the opposite sign
@@ -159,11 +161,10 @@ For example, start with a 12-site total-spin singlet and use `t=0.1`, `J=1`,
 For equal end couplings `Jedge=0.315`:
 
 ```sh
-./klm-su2 --Spin 1 -o klm-paired.lat
-./mp-construct -l klm-paired.lat -o psi_s0 --finite -r 6 '(0)empty(1)empty(0)'
+mp-construct -l klm-paired.lat -o psi_s0 --finite -r 6 '(0)empty(1)empty(0)'
 Jedge=0.315
 H12="0.1*H_t+H_J+0.325*H_K+0.2*H_Delta+sum_unit(sites=12,(${Jedge}-0.325)*(ScSf(0)+ScSf(11)))"
-./mp-dmrg -w psi_s0 -H "klm-paired.lat:${H12}" -m 100x20
+mp-dmrg -w psi_s0 -H "klm-paired.lat:${H12}" -m 100x20
 ```
 
 Choose the state count and sweep schedule by convergence checks. Changing
@@ -178,9 +179,9 @@ For measurements, `mp-expectation` takes a finite-support operator. Use
 directly:
 
 ```sh
-./mp-expectation psi_s0 "klm-paired.lat:fsup(0,12,${H12})"
-./mp-expectation psi_s0 'klm-paired.lat:ScSf(0)'
-./mp-expectation psi_s0 'klm-paired.lat:ScSf(11)'
+mp-expectation psi_s0 "klm-paired.lat:fsup(0,12,${H12})"
+mp-expectation psi_s0 'klm-paired.lat:ScSf(0)'
+mp-expectation psi_s0 'klm-paired.lat:ScSf(11)'
 ```
 
 `fsup(a,b,operator)` uses a half-open interval of **lattice unit cells**:

@@ -28,7 +28,7 @@ Potentially portable guidance:
 
 - out-of-tree builds
 - source-tree hygiene
-- Autoconf generated-file policy
+- CMake build and test commands
 - integration-test expectations
 - migration-roadmap cautions
 - PR summary hygiene

@@ -4,15 +4,26 @@ This directory contains the declarative MPToolkit integration test system.
 
 ## Quick Start
 
-Kondo-site numerical regressions compare the reduced operators against explicit
-electron-times-spin matrices, including the legacy spin-1/2 conventions and
-complex onsite pairing:
+Start with a [CMake build](../README.md#building-with-cmake). CTest uses
+Python 3, and the integration runner also requires PyYAML. From the build
+directory, run the default build, CTest, and the supported integration suites.
 
 ```bash
-make -C /path/to/autoconf-build test-kondo-model
-# Or, with CMake:
-cmake --build /path/to/cmake-build --target test-kondo
-ctest --test-dir /path/to/cmake-build -R '^models[.]kondo$' --output-on-failure
+cd /path/to/mptoolkit-build
+cmake --build .
+ctest --output-on-failure
+cmake --build . --target test-integration
+```
+
+### Focused checks
+
+Kondo-site numerical regressions compare the reduced operators against explicit
+electron-times-spin matrices, including the legacy spin-1/2 conventions and
+complex onsite pairing. Run just these checks from the build directory.
+
+```bash
+cmake --build . --target test-kondo
+ctest -R '^models[.]kondo$' --output-on-failure
 ```
 
 The `klm-smoke` and `klm-dmrg` integration suites exercise the lattice generators
@@ -20,18 +31,19 @@ and two-site spin-1 calculations with hopping, exchange, chemical potential,
 and real/complex pairing. See [the Kondo model notes](../docs/models/klm.md).
 
 The standalone canonical-form diagnostic regressions also exercise deliberately
-noncanonical states. Their fixture writer is test-only and is not installed:
+noncanonical states. The fixture writer is a test helper and is excluded
+from installation.
 
 ```bash
-make -C /path/to/autoconf-build test-check-ortho
-# Or, with CMake:
-cmake --build /path/to/cmake-build --target test-check-ortho
+cmake --build . --target test-check-ortho
 ```
 
 These tests check all three residuals, relative normalization, U(1) charge shifts,
 SU(2) degree factors, non-finite input, and that the checker never changes its
 input file. The `spinchain-canonicalization` suite additionally checks states
 produced by iDMRG and the canonicalization tools.
+
+### Integration runner
 
 Build MPToolkit first, then run the integration wrapper from the build
 directory. The wrapper uses the current directory as `--bin-dir`, so it can find
@@ -41,7 +53,7 @@ Run all supported integration suites:
 
 ```bash
 cd /path/to/mptoolkit-build
-/path/to/mptoolkit-source/scripts/mptk-test
+/path/to/mptoolkit-source/scripts/mptk-test --config Release
 ```
 
 By default, the wrapper runs top-level `tests/suites/*.yaml` suites. Optional
@@ -65,14 +77,14 @@ cd /path/to/mptoolkit-build
   --test itebd_and_itdvp_real_time_ising_match_phase_and_fidelity_per_unit_cell
 ```
 
-Run from the source tree by passing the build directory explicitly:
+To test installed tools and generators, point `--bin-dir` at the installation's
+`bin` directory.
 
 ```bash
-cd /path/to/mptoolkit-source
-scripts/mptk-test --bin-dir /path/to/mptoolkit-build spinchain-tebd
+/path/to/mptoolkit-source/scripts/mptk-test --bin-dir "$HOME/mptk/bin" spinchain-tebd
 ```
 
-`--bin-dir` may point at the legacy flat build directory, or at a build output
+`--bin-dir` may point at a directory of executables or at a build output
 root containing executables under `bin/`, `tools/`, `models/`,
 `models/contrib/`, `bin/tools/`, `bin/models/`, or `bin/models/contrib/`.
 For CMake build trees with per-configuration output directories, pass
@@ -82,10 +94,10 @@ that configuration's outputs.
 Run the lower-level Python runner directly when debugging a single suite:
 
 ```bash
-cd /path/to/mptoolkit-source
-python3 tests/run_suite.py \
-  tests/suites/spinchain-tebd.yaml \
-  --bin-dir /path/to/mptoolkit-build \
+cd /path/to/mptoolkit-build
+python3 /path/to/mptoolkit-source/tests/run_suite.py \
+  /path/to/mptoolkit-source/tests/suites/spinchain-tebd.yaml \
+  --bin-dir . --config Release \
   --trace
 ```
 

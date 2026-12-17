@@ -37,6 +37,8 @@ Key documents:
   direction and future cleanup items
 - [checklist.md](checklist.md): concrete
   rollout checklist for tools, models, and workflow integration
+- [Legacy Make targets to audit](legacy-make-targets.md) lists tests and
+  programs that lacked a matching CMake target when Autoconf was removed.
 - [examples/identity-tebd.yaml](examples/identity-tebd.yaml):
   illustrative design-only example
 
@@ -52,4 +54,4 @@ The current direction is:
 - keep reusable checks as shared probe recipes
 - keep fixture isolation, command resolution, and output enforcement in Python
 - integrate execution into the normal build workflow through `scripts/mptk-test`
-  and `make` targets run from the build directory
+  and the CMake `test-integration` target

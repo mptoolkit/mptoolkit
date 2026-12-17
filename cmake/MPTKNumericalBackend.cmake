@@ -2,8 +2,8 @@
 Configure and validate the numerical backend ABI used by BLAS/LAPACK
 and external Fortran libraries.
 
-The CMake bootstrap currently supports the same LP64 integer ABI as the
-existing source tree.  BLAS/LAPACK symbols are process-global on typical ELF
+MPToolkit requires the LP64 integer ABI.
+BLAS/LAPACK symbols are process-global on typical ELF
 systems, so dependencies such as ARPACK must be compatible with the selected
 provider and Fortran interface.
 ]]
@@ -15,12 +15,12 @@ function(mptk_prepare_numerical_backend)
   endif()
 
   set(MPTK_BLAS_INTEGER "lp64" CACHE STRING
-      "BLAS/LAPACK integer ABI. The CMake bootstrap currently supports only lp64.")
+      "BLAS/LAPACK integer ABI. MPToolkit supports only lp64.")
   set_property(CACHE MPTK_BLAS_INTEGER PROPERTY STRINGS lp64)
   if(NOT MPTK_BLAS_INTEGER STREQUAL "lp64")
     message(FATAL_ERROR
-      "MPTK_BLAS_INTEGER=${MPTK_BLAS_INTEGER} is not supported by this bootstrap. "
-      "MPToolkit currently uses 32-bit Fortran integers; configure with MPTK_BLAS_INTEGER=lp64.")
+      "MPTK_BLAS_INTEGER=${MPTK_BLAS_INTEGER} is unsupported. "
+      "MPToolkit uses 32-bit Fortran integers. Configure with -DMPTK_BLAS_INTEGER=lp64.")
   endif()
   set(BLA_SIZEOF_INTEGER 4 CACHE STRING "BLAS/LAPACK integer size in bytes")
   if(NOT BLA_SIZEOF_INTEGER EQUAL 4)
@@ -316,7 +316,7 @@ function(mptk_validate_numerical_backend arpack_library)
 
   if(_mptk_mkl_interface STREQUAL "runtime")
     message(WARNING
-      "MKL was detected through libmkl_rt; the CMake bootstrap cannot validate the active "
+      "MKL was detected through libmkl_rt. CMake cannot validate the active "
       "Fortran interface against ARPACK.")
     return()
   endif()

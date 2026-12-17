@@ -5,16 +5,15 @@ the SO(5) Hamiltonian, its broken lowerers, the embedded SO(3) generators,
 the collective scalar lowerer, and finite-support convenience functions.
 The only enforced symmetry is physical spin-2 `Sz:U(1)`.
 
-Both build systems discover contributed model files automatically. From an
-existing configured Autoconf build directory:
+Enable [contributed models](../../README.md#contributed-models) with
+`-DMPTK_BUILD_CONTRIB_MODELS=ON`. Run these commands from the resulting
+Release build directory.
 
 ```sh
-make -j4 so5-spin2-u1
-./so5-spin2-u1 -o so5.lat
+cmake --build . --target so5-spin2-u1 tools
+export PATH="$PWD/bin/tools/Release:$PATH"
+./bin/models/contrib/Release/so5-spin2-u1 -o so5.lat
 ```
-
-For CMake, enable `MPTK_BUILD_CONTRIB_MODELS=ON` and build the
-`so5-spin2-u1` target. The model preserves the toolkit's current C++20 baseline.
 
 ## Local basis and embedding
 
@@ -239,10 +238,10 @@ Energy convergence alone is insufficient for the unselected degenerate model.
 
 ## Verification
 
-The contributed integration suite is `tests/suites/contrib/so5-spin2-u1.yaml`:
+Run the contributed integration suite from the same build directory.
 
 ```sh
-scripts/mptk-test --bin-dir /path/to/build contrib/so5-spin2-u1
+/path/to/mptoolkit-source/scripts/mptk-test --config Release contrib/so5-spin2-u1
 ```
 
 It checks highest-weight energies, the on-site part of \(C_-\), equivalence
@@ -250,7 +249,7 @@ of `fsup` and the convenience functions, scalar-state quantum numbers and
 entropy, and minimization against explicit lowering. The spin-2 Hamiltonian
 is Appendix B of [arXiv:2503.22468v1](https://arxiv.org/html/2503.22468v1).
 
-The generator was compiled with the Autoconf build against public MPToolkit
+The original verification used public MPToolkit
 commit `7c850713fc057e1a75009b661de178c75de1e9c9`. All seven integration
 checks passed, including four-site DMRG versus explicit lowering and
 eight-site repeated lowering with half-chain entropy

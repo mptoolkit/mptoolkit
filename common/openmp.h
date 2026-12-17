@@ -29,7 +29,7 @@
    #include "openmp_thread.h"
 #else
    #if defined(_OPENMP)
-      #error "Build configuration error: _OPENMP is defined, but the build is configured without OpenMP!  Rerun the configure --with-openmp, or disable OpenMP compiler."
+      #error "Compiler OpenMP support is active. Configure with -DMPTK_WITH_OPENMP=ON or remove the compiler's OpenMP flag."
    #else
       #include "openmp_dummy.h"
    #endif
