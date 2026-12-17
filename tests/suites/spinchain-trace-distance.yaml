@@ -6,7 +6,11 @@ recipes:
     extract: last_float
 
   per_site:
-    probe: mp-trace-distance --per-site {psi1} {psi2}
+    probe: mp-trace-distance -u 1 {psi1} {psi2}
+    extract: last_float
+
+  unitcell:
+    probe: mp-trace-distance --unitcell {sites} {psi1} {psi2}
     extract: last_float
 
 fixtures:
@@ -109,7 +113,11 @@ tests:
       - distance: {psi1: uud, psi2: rotated, approx: 0.9329523031752481, abs: 1e-12}
       - distance: {psi1: right, psi2: uud, approx: 0.9329523031752481, abs: 1e-12}
       - distance: {psi1: rotated, psi2: right, approx: 0.0, abs: 1e-12}
+      # For N sites, D = sqrt(1 - (3/5)^(2N/3)).
       - per_site: {psi1: uud, psi2: rotated, approx: 0.5372349012322146, abs: 1e-12}
+      - unitcell: {sites: 3, psi1: uud, psi2: rotated, approx: 0.8, abs: 1e-12}
+      - unitcell: {sites: 4, psi1: uud, psi2: rotated, approx: 0.8624985113475359, abs: 1e-12}
+      - unitcell: {sites: 12, psi1: uud, psi2: rotated, approx: 0.9915663568314529, abs: 1e-12}
       # Each perturbed pair has D = 3e-10/25 to leading order. The overlap rounds to one.
       - distance: {psi1: right, psi2: perturbed, approx: 1.6970562748477142e-11, abs: 1e-14}
       - per_site: {psi1: right, psi2: perturbed, approx: 6.928203230275509e-12, abs: 1e-14}

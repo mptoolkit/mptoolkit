@@ -6,7 +6,7 @@ symmetries and physical bases, with corresponding sites in the same order.
 
 ```sh
 mp-trace-distance psi1 psi2
-mp-trace-distance --per-site psi1 psi2
+mp-trace-distance -u 1 psi1 psi2  # iMPS distance per site
 ```
 
 ## Finite pure states
@@ -29,27 +29,33 @@ column of $R$ gives $D$ without subtracting two nearly equal numbers.
 ## Infinite MPS
 
 Distinct bulk states typically have global trace distance one. For
-canonical iMPS the tool reports a **modified trace distance per common
-unit cell**. Let $p$ be the least common multiple of the two cell lengths
-and $F$ the spectral radius of the mixed transfer matrix over $p$ sites.
-The two output conventions are
+canonical iMPS the default is the **modified trace distance per common
+unit cell**. As in `mp-ioverlap`, the tool repeats both states to the
+least common multiple $p$ of their cell lengths. For instance, two-site
+and three-site inputs give a six-site cell.
+
+Use `-u N` or `--unitcell N` to report the distance per $N$ sites.
+Any positive integer works, including values that do not divide $p$.
+The tool rescales the fidelity $F$ (the spectral radius of the mixed
+transfer matrix over $p$ sites) before computing the distance,
 
 $$
 D_{\rm cell}=\sqrt{1-F^2},\qquad
-D_{\rm site}=\sqrt{1-F^{2/p}}.
+D_N=\sqrt{1-F^{2N/p}}.
 $$
 
-Use `--per-site` to compare runs with different cell sizes. For example,
-the following two states have a common cell of six sites. The overlap
-factor is $3/5$ for each group of three sites, so $F=9/25$.
+Use `-u 1` for a per-site comparison across runs with different cell
+sizes. In this example the common cell has six sites. The overlap factor
+is $3/5$ for each group of three sites, so $F=9/25$.
 
 ```sh
 spinchain-u1 -o lat
 mp-construct -l lat -o uud 0.5:0.5:-0.5
 mp-construct -l lat -o doubled -r 2 0.5:0.5:-0.5
 mp-iapply 'lat:prod_unit(cells=3,(3*I(2)+4i*Sp(2)*Sm(3))/5)' doubled rotated
-mp-trace-distance uud rotated             # 0.9329523031752481
-mp-trace-distance --per-site uud rotated  # 0.5372349012322146
+mp-trace-distance uud rotated       # 0.9329523031752481
+mp-trace-distance -u 3 uud rotated  # 0.8
+mp-trace-distance -u 1 uud rotated  # 0.5372349012322146
 ```
 
 The calculation accepts either canonical orientation. It converts
@@ -83,7 +89,7 @@ $$
 Near unit fidelity the tool evaluates this sum directly. For a small
 overlap it uses the eigenvalue magnitude so the per-site result retains
 precision even when the cell distance rounds to one. If the transfer
-eigenvalue itself underflows to zero, both outputs are one.
+eigenvalue itself underflows to zero, the result is one for every $N$.
 
 The interpretation assumes injective iMPS. For a non-injective state
 the largest eigenvalue can describe just one shared block. The

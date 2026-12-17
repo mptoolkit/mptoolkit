@@ -108,7 +108,9 @@ void test_cyclic_shift()
    auto b = one_site(B, odd, lambda);
    check(trace_distance(a, b), std::sqrt(0.4));
    check(trace_distance(b, a), std::sqrt(0.4));
+   check(trace_distance(a, b, 3), std::sqrt(1. - std::pow(0.6, 3)));
    check(trace_distance(repeat(a, 2), b), 0.8);
+   check(trace_distance(repeat(a, 2), b, 1), std::sqrt(0.4));
 }
 
 // Z_3 distinguishes the charge on the ket from its dual.
@@ -147,11 +149,12 @@ void test_infinite_distance()
    check(trace_distance(a, a), 0.);
    check(trace_distance(a, b), 1E-12);
    check(trace_distance(repeat(a, 2), repeat(b, 3)), std::sqrt(6.) * 1E-12);
-   check(trace_distance(repeat(a, 2), repeat(b, 3), true), 1E-12);
+   check(trace_distance(repeat(a, 2), repeat(b, 3), 1), 1E-12);
+   check(trace_distance(repeat(a, 2), repeat(b, 3), 4), 2E-12);
    check(trace_distance(a, InfiniteWavefunctionLeft(InfiniteWavefunctionRight(b))), 1E-12);
    check(trace_distance(a, pairs(0.7)), std::sin(0.4));
    // The squared overlap rounds away in 1 - F^2 on this long cell.
-   check(trace_distance(a, repeat(pairs(1.4), 32), true), std::sin(1.1));
+   check(trace_distance(a, repeat(pairs(1.4), 32), 1), std::sin(1.1));
 
    // Physical spin 1, virtual spin 1/2 vs 1. The mixed sectors have
    // eigenvalues sqrt(6)/3 and -sqrt(6)/6, with no scalar sector.

@@ -46,12 +46,13 @@ int main(int argc, char** argv)
    try
    {
       std::string Lhs, Rhs;
-      bool PerSite;
+      int UnitCellSize = 0;
       double Tol;
       prog_opt::options_description desc("Options", terminal::columns());
       desc.add_options()
          ("help,h", "show this help message")
-         ("per-site", prog_opt::bool_switch(&PerSite), "use fidelity per site (iMPS only)")
+         ("unitcell,u", prog_opt::value(&UnitCellSize),
+          "report the distance per N sites (iMPS only, default smallest common cell)")
          ("tol", prog_opt::value(&Tol)->default_value(1E-14), "mixed transfer eigensolver tolerance (iMPS only)")
          ;
       prog_opt::options_description opt;
@@ -74,22 +75,25 @@ int main(int argc, char** argv)
                    << "For canonical iMPS, F is the largest mixed transfer eigenvalue magnitude\n"
                    << "over all allowed sectors in the smallest common unit cell of p sites.\n"
                    << "This measures fidelity loss per cell. The global infinite-chain trace\n"
-                   << "distance is generally one. With --per-site, use F^(1/p) instead.\n"
+                   << "distance is generally one. With -u N, use F^(N/p). Use -u 1 for one site.\n"
                    << desc << '\n';
          return vm.count("help") ? 0 : 1;
       }
+
+      if (vm.count("unitcell") && UnitCellSize <= 0)
+         throw std::invalid_argument("--unitcell requires a positive number of sites");
 
       pvalue_ptr<MPWavefunction> A = pheap::OpenPersistent(Lhs, mp_pheap::CacheSize(), true);
       pvalue_ptr<MPWavefunction> B = pheap::ImportHeap(Rhs);
       double Distance;
       if (A->is<FiniteWavefunctionLeft>() && B->is<FiniteWavefunctionLeft>())
       {
-         if (PerSite || !vm["tol"].defaulted())
-            throw std::invalid_argument("--per-site and --tol apply only to infinite MPS");
+         if (UnitCellSize || !vm["tol"].defaulted())
+            throw std::invalid_argument("--unitcell and --tol apply only to infinite MPS");
          Distance = trace_distance(A->get<FiniteWavefunctionLeft>(), B->get<FiniteWavefunctionLeft>());
       }
       else
-         Distance = trace_distance(left_canonical(*A), left_canonical(*B), PerSite, Tol);
+         Distance = trace_distance(left_canonical(*A), left_canonical(*B), UnitCellSize, Tol);
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 16));
       std::cout << Distance << '\n';

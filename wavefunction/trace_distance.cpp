@@ -129,13 +129,15 @@ double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator con
 }
 }
 
-double trace_distance(Infinite const& Psi1, Infinite const& Psi2, bool PerSite, double Tol)
+double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSize, double Tol)
 {
    if (Psi1.empty() || Psi2.empty() || !std::isfinite(Psi1.log_amplitude())
        || !std::isfinite(Psi2.log_amplitude()))
       throw std::invalid_argument("Trace distance requires nonempty iMPS with finite log amplitudes");
    if (Psi1.GetSymmetryList() != Psi2.GetSymmetryList())
       throw std::invalid_argument("iMPS symmetry lists differ");
+   if (UnitCellSize < 0)
+      throw std::invalid_argument("Unit cell size cannot be negative");
    if (!(Tol > 0 && Tol < 1))
       throw std::invalid_argument("Eigensolver tolerance must be between zero and one");
 
@@ -191,11 +193,12 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, bool PerSite, 
    if (std::abs(Lambda) == 0)
       return 1;
 
-   // Use the residual near unit fidelity. For small overlaps the distance
-   // can round to one before taking the per-site root, so use lambda directly.
-   int const Cells = PerSite ? A.size() : Period;
-   if (std::abs(Lambda) < 0.5)
-      return std::sqrt(-std::expm1(2 * std::log(std::abs(Lambda)) / Cells));
-   double const Loss = cell_residual_sq(A, B, X, Lambda, Tol);
-   return std::sqrt(-std::expm1(std::log1p(-Loss) / Cells));
+   // Lambda spans the full transfer cell, including any extra repetitions
+   // needed to close a cyclic shift. Rescale the log fidelity squared before
+   // computing the distance, preserving precision at either end of [0,1].
+   double const Scale = double(UnitCellSize ? UnitCellSize : Length) / A.size();
+   double const LogFidelitySq = std::abs(Lambda) < 0.5
+      ? 2 * std::log(std::abs(Lambda))
+      : std::log1p(-cell_residual_sq(A, B, X, Lambda, Tol));
+   return std::sqrt(-std::expm1(Scale * LogFidelitySq));
 }

@@ -26,10 +26,10 @@ class InfiniteWavefunctionLeft;
 // Trace distance between normalized pure states. Overall scales and phases cancel.
 double trace_distance(FiniteWavefunctionLeft const& A, FiniteWavefunctionLeft const& B);
 
-// Fidelity-based distance sqrt(1 - |lambda|^2) for the smallest common cell,
-// or sqrt(1 - |lambda|^(2/p)) per site for p sites in that cell. Assumes
+// Fidelity-based distance sqrt(1 - |lambda|^(2N/p)) per N sites, where p is
+// the smallest common cell length. UnitCellSize = 0 selects N = p. Assumes
 // canonical, injective iMPS. Tol is the mixed transfer eigensolver tolerance.
 double trace_distance(InfiniteWavefunctionLeft const& A, InfiniteWavefunctionLeft const& B,
-                      bool PerSite = false, double Tol = 1E-14);
+                      int UnitCellSize = 0, double Tol = 1E-14);
 
 #endif

@@ -12,7 +12,7 @@ See [Finding orthogonal states with finite DMRG](docs/finite-dmrg.md) for a
 worked example of excited-state targeting with `--orthogonal`.
 
 See [Comparing states with mp-trace-distance](docs/trace-distance.md) for
-finite pure states and fidelity per unit cell or per site in infinite MPS.
+finite pure states and how to compare infinite MPS with different unit cells.
 
 ## CMake build bootstrap
 
