@@ -133,6 +133,40 @@ tests:
           approx: -1.0
           abs: 1e-12
 
+  idmrg_3s_two_half_sweeps_preserve_the_boundary_singlet:
+    use: lat
+    steps:
+      - run: mp-construct -l lat -o psi 0.5:-0.5
+        outputs: {state: psi}
+      - run: >-
+          mp-idmrg-3s -w psi -m 2x2 --seed 1
+          -H "lat:sum_unit(cells=2,Sz(1)*Sz(2)+0.5*(Sp(1)*Sm(2)+Sm(1)*Sp(2)))"
+    expect:
+      # The local solve can find the singlet even when closing the cell loses it.
+      - expectation_real:
+          operator: "lat:Sz(1)*Sz(2)+0.5*(Sp(1)*Sm(2)+Sm(1)*Sp(2))"
+          approx: -0.75
+          abs: 1e-12
+
+  idmrg_3s_two_half_sweeps_preserve_a_charged_cell_boundary:
+    use: lat
+    # A polarized spectator gives a nonzero shift. The two-site ground
+    # state has unequal Schmidt weights and a relative phase of pi/2.
+    steps:
+      - run: mp-construct -l lat -o psi -- -0.5:0.5:0.5
+        outputs: {state: psi}
+      - run: >-
+          mp-idmrg-3s -w psi -m 2x2 --seed 1
+          -H "lat:sum_unit(cells=3,Sz(2)*Sz(3)+0.5*i*(Sp(2)*Sm(3)-Sm(2)*Sp(3))+0.375*(Sz(2)-Sz(3))-Sz(1))"
+    expect:
+      - info_text:
+          contains: "Quantum number per unit cell = 0.5"
+      - expectation_real:
+          operator: "lat:Sz(2)*Sz(3)+0.5*i*(Sp(2)*Sm(3)-Sm(2)*Sp(3))+0.375*(Sz(2)-Sz(3))"
+          approx: -0.875
+          abs: 1e-12
+      - expectation_real: {operator: "lat:Sz(1)", approx: 0.5, abs: 1e-12}
+
   idmrg_3s_finishes_one_sweep_without_an_extra_optimization_sweep:
     use:
       state: infinite_spinchain_hstag_odd_schedule.state
