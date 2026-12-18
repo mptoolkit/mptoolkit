@@ -382,7 +382,7 @@ class iDMRG
 
       LocalEigensolver& Solver() { return Solver_; }
 
-      void SweepRight(StatesInfo const& SInfo, double HMix = 0);
+      void SweepRight(StatesInfo const& SInfo, double HMix, bool FinalSweep);
       void SweepLeft(StatesInfo const& SInfo, double HMix = 0, bool NoUpdate = false);
 
       // after a SweepLeft(), transport the center without another optimization sweep
@@ -459,6 +459,7 @@ class iDMRG
       TruncationInfo Info;
 
       int SweepNumber;
+      bool FinishWithRightBlock = false;
 };
 
 iDMRG::iDMRG(LinearWavefunction const& Psi_, RealDiagonalOperator const& LambdaR, MatrixOperator const& UR,
@@ -602,8 +603,17 @@ iDMRG::UpdateRightBlock(double HMix)
 
    (*C) = prod(*C, T);
 
-   // normalize
-   *C *= 1.0 / norm_frob(*C);
+   // The retained sectors can have no overlap with the old right basis.
+   // Lanczos handles a zero guess itself. The imaginary-time step needs a
+   // nonzero input before it applies the Hamiltonian.
+   double Norm = norm_frob(*C);
+   if (Norm == 0 && Solver_.EvolveDelta != 0)
+   {
+      *C = MakeRandomStateComponent(C->LocalBasis(), C->Basis1(), C->Basis2());
+      Norm = norm_frob(*C);
+   }
+   if (Norm > 0)
+      *C *= 1.0 / Norm;
 
    //HMix = 0;
    if (HMix != 0)
@@ -736,7 +746,7 @@ iDMRG::TruncateAndShiftRight(StatesInfo const& States)
 }
 
 void
-iDMRG::SweepRight(StatesInfo const& States, double HMix)
+iDMRG::SweepRight(StatesInfo const& States, double HMix, bool FinalSweep)
 {
    this->UpdateLeftBlock(HMix);
    this->Solve();
@@ -746,6 +756,18 @@ iDMRG::SweepRight(StatesInfo const& States, double HMix)
    while (C != LastSite)
    {
       this->TruncateAndShiftRight(States);
+
+      // Q can grow a sector beyond the old right basis. Closing through
+      // SaveU2 would then drop directions that the first-site solve (P)
+      // has populated. Use P's right block for the last scheduled solve.
+      if (FinalSweep && C == LastSite
+          && RankPerSector(SaveU2.Basis1(), SaveU2.Basis2()) != DimensionPerSector(SaveU2.Basis1()))
+      {
+         // As in MoveCenterRightForFinish, use the saved block without
+         // mixing in the old environment during finalization.
+         this->UpdateRightBlock();
+         FinishWithRightBlock = true;
+      }
       this->Solve();
       this->ShowInfo('R');
    }
@@ -813,7 +835,18 @@ iDMRG::Finish(StatesInfo const& States)
 
    this->ShowInfo('F');
 
-   (*C) = prod(*C, Solve_D_U_DInv(Lambda, U*herm(SaveU2), SaveLambda2));
+   if (FinishWithRightBlock)
+   {
+      // P factorized the first site as U1 Lambda1 B. The final center
+      // now ends in B's basis, so undo Lambda1 before rotating back by U1^dagger.
+      auto const Lambda1 = delta_shift(SaveLambda1, adjoint(QShift));
+      auto const U1 = delta_shift(SaveU1, adjoint(QShift));
+      (*C) = prod(*C, Solve_D_U_DInv(Lambda, U, Lambda1) * herm(U1));
+   }
+   else
+   {
+      (*C) = prod(*C, Solve_D_U_DInv(Lambda, U*herm(SaveU2), SaveLambda2));
+   }
 
    CHECK_EQUAL(Psi.Basis1(), delta_shift(Psi.Basis2(), QShift));
 }
@@ -1299,7 +1332,7 @@ int main(int argc, char** argv)
             }
             else
             {
-               idmrg.SweepRight(SInfo, HMix);
+               idmrg.SweepRight(SInfo, HMix, i + 1 == MyStates.size());
             }
          }
          if (MyStates.size() % 2 != 0)
