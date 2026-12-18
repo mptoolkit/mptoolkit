@@ -323,8 +323,8 @@ LocalEigensolver::Solve(StateComponent& C,
       throw std::runtime_error("DMRG references require Lanczos without imaginary time evolution");
 
    StateComponent ROld = C;
-
-   if (norm_frob(C) == 0.0)
+   double const OldNorm = norm_frob(ROld);
+   if (OldNorm == 0.0)
    {
       if (Verbose > 0)
       {
@@ -509,7 +509,20 @@ LocalEigensolver::Solve(StateComponent& C,
       }
    }
 
-   LastFidelityLoss_ = std::max(1.0 - norm_frob(inner_prod(ROld, C)), 0.0);
+   // For unit vectors, 1 - |<old,new>| is half the squared distance after
+   // aligning phases. Subtraction from one loses the small updates that
+   // determine the next solver tolerance. Reuse ROld to leave C unchanged.
+   double const NewNorm = norm_frob(C);
+   auto const Overlap = inner_prod(ROld, C);
+   double const AbsOverlap = std::abs(Overlap);
+   if (OldNorm == 0.0 || NewNorm == 0.0 || AbsOverlap == 0.0)
+      LastFidelityLoss_ = 1.0;
+   else
+   {
+      ROld *= (Overlap / AbsOverlap) / OldNorm;
+      ROld -= (1.0 / NewNorm) * C;
+      LastFidelityLoss_ = std::min(0.5 * norm_frob_sq(ROld), 1.0);
+   }
    FidelityAv_.push(LastFidelityLoss_);
    return LastEnergy_;
 }

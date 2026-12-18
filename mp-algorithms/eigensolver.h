@@ -111,6 +111,7 @@ class LocalEigensolver
       std::complex<double> LastEnergy() const { return LastEnergy_; }
       double LastEnergyReal() const { return LastEnergy_.real(); }
       double LastPenalty() const { return LastPenalty_; }
+      // 1 - |<old,new>| for normalized states. A zero guess counts as unit loss.
       double LastFidelityLoss() const { return LastFidelityLoss_; }
       double LastTol() const { return LastTol_; }
       double LastIter() const { return LastIter_; }

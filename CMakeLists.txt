@@ -631,6 +631,10 @@ target_sources(test-mixed-canonical PRIVATE tests/helpers/mixed-canonical-symmet
 add_test(NAME wavefunction.mixed-canonical COMMAND test-mixed-canonical)
 set_tests_properties(wavefunction.mixed-canonical PROPERTIES TIMEOUT 60)
 
+mptk_add_executable(test-local-fidelity tests/test-local-fidelity.cpp tests)
+add_test(NAME algorithms.local-fidelity COMMAND test-local-fidelity)
+set_tests_properties(algorithms.local-fidelity PROPERTIES TIMEOUT 30)
+
 mptk_add_executable(test-kondo tests/helpers/test-kondo.cpp tests)
 add_test(NAME models.kondo COMMAND test-kondo)
 set_tests_properties(models.kondo PROPERTIES TIMEOUT 30)
