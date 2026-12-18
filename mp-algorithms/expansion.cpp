@@ -453,11 +453,11 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::RSVD)
       {
-         // From here it is the same as the SVD algorithm: construct the mixing term in the projected RNull space
-         // and find the expansion vectors from the SVD. The only difference is that RNull will contain some numerical
-         // noise from projecting out the kept states, so we need to do an additional explicit orthogonalization.
-         // I think we could do that orthogonalization at any time, but slightly faster to do it after projecting
-         // down to the final expansion size.
+         // For rank-deficient samples, LQ can complete the basis with
+         // directions in the kept span. Project again so the small SVD
+         // ranks the residual. The final orthogonalization cannot recover
+         // a direction already discarded here.
+         RNull = RNull - scalar_prod(RNull, herm(R)) * R;
          StateComponent D = contract_from_right(herm(W*P*H), RNull, RightHam, herm(C));
          MatrixOperator X = ReshapeBasis2(D);
          CMatSVD ExpandDM(X, CMatSVD::Left);
@@ -587,11 +587,6 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // LNull is now (dm) x 2k orthogonal, and is the sample space for the expansion vectors
       OrthogonalizeBasis2_QR(LNull); // throw away the 'R', we don't need it
 
-      // At this point, LNull might have some non-zero numerical overlap with L. But it should be very small, since
-      // the number of expansion vectors is controlled by the rank of the null space.
-      // Since we do a QR at the end anyway, we don't need to worry about a numerically non-orthogonal basis.
-      // A faster alternative to the QR would be Gram-Schmidt orthogonalization.
-
       if (Algo == PostExpansionAlgorithm::RangeFinding)
       {
          Info.ExtraStates_ = LNull.Basis2().total_dimension();
@@ -621,11 +616,11 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::RSVD)
       {
-         // From here it is the same as the SVD algorithm: construct the mixing term in the projected LNull space
-         // and find the expansion vectors from the SVD. The only difference is that LNull will contain some numerical
-         // noise from projecting out the kept states, so we need to do an additional explicit orthogonalization.
-         // I think we could do that orthogonalization at any time, but slightly faster to do it after projecting
-         // down to the final expansion size.
+         // For rank-deficient samples, QR can complete the basis with
+         // directions in the kept span. Project again so the small SVD
+         // ranks the residual. The final orthogonalization cannot recover
+         // a direction already discarded here.
+         LNull = LNull - L * scalar_prod(herm(L), LNull);
          StateComponent D = contract_from_left(H*herm(P)*W, herm(LNull), LeftHam, C);
          MatrixOperator X = ReshapeBasis2(D);
 

@@ -69,6 +69,41 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Targ
    require(norm_frob(Gram-MatrixOperator::make_identity(Basis)) < 1e-12,Name+" orthonormal expanded basis");
 }
 
+void rsvd_residual_test(bool Left)
+{
+   auto P = null_basis(4), B = null_basis(6);
+   VectorBasis V(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   StateComponent C(P,V,V), Env(B,V,V);
+   C[2] = MatrixOperator::make_identity(V);
+   for (int a = 0; a < 6; ++a) Env[a] = MatrixOperator::make_identity(V);
+
+   // The two active channels map |2> to |0> + 3|2> and 2|1>.
+   // After removing the kept |2>, the leading direction must be |1>.
+   OperatorComponent H(P,B,B);
+   SimpleOperator A(P,P), D(P,P);
+   A(0,2) = A(2,0) = 1.;
+   A(2,2) = 3.;
+   D(1,2) = D(2,1) = 2.;
+   H(0,0) = H(5,5) = SimpleOperator::make_identity(P);
+   H(1,1) = A;
+   H(2,2) = D;
+
+   // Three samples of a rank-two residual require an extra orthogonal
+   // direction. QR/LQ can use |2>, which would make the first channel win
+   // if its kept component were counted in the small SVD.
+   auto Original = C;
+   TruncationInfo Info;
+   auto Algo = PostExpansionAlgorithm::RSVD;
+   auto Lambda = Left
+      ? TruncateExpandBasis1(C,Env,H,Env,Algo,StatesInfo(1),{1,0},Info,{2,1.})
+      : TruncateExpandBasis2(C,Env,H,Env,Algo,StatesInfo(1),{1,0},Info,{2,1.});
+   auto Name = std::string(Left ? "left" : "right") + " rank-deficient RSVD";
+   require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,Name+" state accounting");
+   require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,Name+" preserves the input");
+   require(std::abs(norm_frob(C[1])-1.) < 1e-12,Name+" keeps the leading residual direction");
+}
+
 void mixing_channel_test()
 {
    auto P = null_basis(3), B = null_basis(5);
@@ -188,6 +223,7 @@ void growth_tests()
    mixing_channel_test();
    for (bool Left : {false,true})
    {
+      rsvd_residual_test(Left);
       zero_mixing_test(Left);
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
       {
