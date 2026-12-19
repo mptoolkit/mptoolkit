@@ -32,7 +32,7 @@ SolveSimpleMPO_Left(std::vector<MatrixPolyType>& EMat,
                     LinearWavefunction const& Psi, QuantumNumber const& QShift,
                     BasicTriangularMPO const& Op,
                     MatrixOperator const& Identity,
-                    MatrixOperator const& Rho, bool NeedFinalMatrix,
+                    MatrixOperator const& Rho, double TCond, bool NeedFinalMatrix,
                     int Degree, double Tol,
                     double UnityEpsilon, int Verbose)
 {
@@ -40,8 +40,6 @@ SolveSimpleMPO_Left(std::vector<MatrixPolyType>& EMat,
    CHECK_EQUAL(Rho.Basis2(), Psi.Basis1());
    CHECK_EQUAL(Identity.Basis1(), Psi.Basis1());
    CHECK_EQUAL(Identity.Basis2(), Psi.Basis1());
-
-   double TCond = DefaultTCond;
 
    //DEBUG_TRACE(Verbose)(Degree)(Tol);
 
@@ -126,7 +124,8 @@ SolveSimpleMPO_Left(std::vector<MatrixPolyType>& EMat,
             if (Verbose > 0)
                std::cerr << "Decomposing parts perpendicular to the unit matrix\n";
             E = DecomposePerpendicularPartsLeft(C, 1.0, Diag, Identity, Rho,
-                                                Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose);
+                                                Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose,
+                                                Col == Dim-1);
          }
          else if (Verbose > 0)
          {
@@ -152,7 +151,7 @@ SolveSimpleMPO_Right(std::vector<MatrixPolyType>& FMat,
                      LinearWavefunction const& Psi, QuantumNumber const& QShift,
                      BasicTriangularMPO const& Op,
                      MatrixOperator const& Identity,
-                     MatrixOperator const& Rho, bool NeedFinalMatrix,
+                     MatrixOperator const& Rho, double TCond, bool NeedFinalMatrix,
                      int Degree, double Tol,
                      double UnityEpsilon, int Verbose)
 {
@@ -160,8 +159,6 @@ SolveSimpleMPO_Right(std::vector<MatrixPolyType>& FMat,
    CHECK_EQUAL(Identity.Basis2(), Psi.Basis2());
    CHECK_EQUAL(Rho.Basis1(), Psi.Basis2());
    CHECK_EQUAL(Rho.Basis2(), Psi.Basis2());
-
-   double TCond = DefaultTCond;
 
    //DEBUG_TRACE(Verbose)(Degree)(Tol);
 
@@ -237,7 +234,8 @@ SolveSimpleMPO_Right(std::vector<MatrixPolyType>& FMat,
             if (Verbose > 0)
                std::cerr << "Decomposing parts perpendicular to the unit matrix\n";
             F = DecomposePerpendicularPartsRight(C, 1.0, Diag, Identity, Rho,
-                                                 Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose);
+                                                 Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose,
+                                                 Row == 0);
          }
          else if (Verbose > 0)
          {
@@ -272,7 +270,9 @@ SolveHamiltonianMPO_Left(StateComponent& E, LinearWavefunction const& Psi,
          EMat[i][0] = E[i];
    }
    double UnityEpsilon = DefaultEigenUnityEpsilon;
-   SolveSimpleMPO_Left(EMat, Psi, QShift, Op, E.front(), Rho, true, 0, Tol, UnityEpsilon, Verbose);
+   // Hamiltonian initialization requests ||b-Ax|| / ||b||. A condition
+   // factor here would silently relax that request by DefaultTCond.
+   SolveSimpleMPO_Left(EMat, Psi, QShift, Op, E.front(), Rho, 1.0, true, 0, Tol, UnityEpsilon, Verbose);
    for (int i = 0; i < E.size(); ++i)
    {
       E[i] = EMat[i].coefficient(0);
@@ -328,7 +328,7 @@ SolveHamiltonianMPO_Right(StateComponent& F, LinearWavefunction const& Psi,
          FMat[i][0] = F[i];
    }
    double UnityEpsilon = DefaultEigenUnityEpsilon;
-   SolveSimpleMPO_Right(FMat, Psi, QShift, Op, F.back(), Rho, true, 0, Tol, UnityEpsilon, Verbose);
+   SolveSimpleMPO_Right(FMat, Psi, QShift, Op, F.back(), Rho, 1.0, true, 0, Tol, UnityEpsilon, Verbose);
    for (int i = 0; i < F.size(); ++i)
    {
       F[i] = FMat[i].coefficient(0);
