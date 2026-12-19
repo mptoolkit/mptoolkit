@@ -76,6 +76,7 @@ template <> struct type_weight<unsigned long long> { static int const value = 5;
 #endif
 template <> struct type_weight<float> { static int const value = 7; };
 template <> struct type_weight<double> { static int const value = 9; };
+template <> struct type_weight<long double> { static int const value = 11; };
 
 /*
   If the highest weight type is an unsigned type, or if
@@ -119,6 +120,7 @@ template <> struct type_from_weight<5>  { typedef unsigned long long type; };
 #endif
 template <> struct type_from_weight<7>  { typedef float type; };
 template <> struct type_from_weight<9>  { typedef double type; };
+template <> struct type_from_weight<11> { typedef long double type; };
 
 } // namespace Private
 

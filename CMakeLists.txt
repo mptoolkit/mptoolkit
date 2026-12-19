@@ -431,6 +431,7 @@ set(MPTK_ALGORITHM_SOURCES
   mp-algorithms/triangular_mpo_solver_cross.cpp
   mp-algorithms/triangular_mpo_solver_ea.cpp
   mp-algorithms/triangular_mpo_solver_helpers.cpp
+  mp-algorithms/triangular_mpo_residual.cpp
   mp-algorithms/triangular_mpo_solver_simple.cpp
   mp-algorithms/write-matrix.cpp
   mpo/ef-optim.cpp
@@ -640,6 +641,7 @@ add_test(NAME algorithms.gmres COMMAND test-gmres)
 set_tests_properties(algorithms.gmres PROPERTIES TIMEOUT 30)
 
 mptk_add_executable(test-triangular-mpo-solver tests/test-triangular-mpo-solver.cpp tests)
+target_sources(test-triangular-mpo-solver PRIVATE tests/triangular-precision.cpp tests/triangular-condition.cpp)
 add_test(NAME algorithms.triangular-mpo-solver COMMAND test-triangular-mpo-solver)
 add_test(NAME algorithms.triangular-mpo-limit COMMAND test-triangular-mpo-solver limited)
 set_tests_properties(algorithms.triangular-mpo-solver PROPERTIES

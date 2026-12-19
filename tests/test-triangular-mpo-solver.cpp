@@ -8,6 +8,9 @@
 #include <stdexcept>
 #include <string>
 
+void CheckNonnormalCondition();
+void CheckTriangularPrecision();
+
 static void CheckInitialEnvironments(double Amplitude, bool Limited)
 {
    // On diagonal matrices T is the average of identity and a cyclic shift.
@@ -115,7 +118,11 @@ int main(int argc, char** argv)
       CheckInitialEnvironments(1.0, Limited);
       // A small Hamiltonian still has a resolvable relative residual.
       if (!Limited)
+      {
          CheckInitialEnvironments(0x1p-48, false);
+         CheckNonnormalCondition();
+         CheckTriangularPrecision();
+      }
       pheap::Shutdown();
    }
    catch (std::exception const& e)

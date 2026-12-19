@@ -54,6 +54,11 @@ double const DefaultTCond = 1E5;
 
 // Tol is relative to the norm of each source. Passing an explicit TCond
 // multiplies the allowable relative residual for projected solves by TCond.
+// For a same-state scalar identity channel with TCond = 1, check the
+// stored solution with a wider residual on stagnation or when cancellation
+// can mask the target, if long double offers extra precision. Corrections
+// use the remaining GMRES iteration budget. Verbosity 2 reports singular
+// values sampled by Arnoldi, which may miss ill-conditioned directions.
 //
 // Solve an MPO in the left-handed sense, as x_L * Op = lambda * x_L
 // We currently assume there is only one eigenvalue 1 of the transfer operator.

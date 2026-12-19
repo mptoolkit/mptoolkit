@@ -27,6 +27,8 @@
 #include "linearalgebra/eigen.h"
 #include "common/proccontrol.h"
 #include "common/numerics.h"
+#include <algorithm>
+#include <limits>
 #include <iostream>
 #include <cmath>
 #include <stdexcept>
@@ -115,6 +117,32 @@ void ApplyPlaneRotation(std::tuple<Real, Scalar> const& R, Scalar &dx, Scalar &d
    dx = temp;
 }
 
+// Singular values of the preconditioned operator restricted to the
+// Arnoldi spaces visited so far. Their ratio is a lower bound on the
+// full condition number in exact arithmetic. Unvisited modes can be
+// much worse. Never use this diagnostic to relax the residual target.
+struct GmResDiagnostics
+{
+   bool Stagnated = false;
+   double Smallest = std::numeric_limits<double>::infinity();
+   double Largest = 0;
+
+   void Observe(LinearAlgebra::Matrix<std::complex<double>> const& H, int k)
+   {
+      // The Givens rotations preserve singular values. Copy the entire
+      // rectangular map, including the last Arnoldi component.
+      LinearAlgebra::Vector<double> d;
+      LinearAlgebra::SingularValues(H(range(0,k+1), range(0,k)), d);
+      Largest = std::max(Largest, d[0]);
+      Smallest = std::min(Smallest, d[k-1]);
+   }
+
+   double SampledCondition() const
+   {
+      return Smallest == 0 ? std::numeric_limits<double>::infinity() : Largest / Smallest;
+   }
+};
+
 namespace GmResDetail
 {
 // Solve A x = b with left preconditioning. Form a separate correction
@@ -125,7 +153,7 @@ template <typename Vector, typename MultiplyFunc, typename Preconditioner, typen
 int
 Solve(Vector& x, MultiplyFunc MatVecMultiply, double normb, Vector const& b,
       int m, int& iter, int max_iter, double& tol, Preconditioner Precondition,
-      int Verbose, Projection Project)
+      int Verbose, Projection Project, GmResDiagnostics* Info = nullptr)
 {
    typedef std::complex<double> value_type;
    using real_type = value_type::value_type;
@@ -134,6 +162,8 @@ Solve(Vector& x, MultiplyFunc MatVecMultiply, double normb, Vector const& b,
       normb = 1;
    if (!(normb > 0 && std::isfinite(normb) && tol >= 0 && std::isfinite(tol)))
       throw std::invalid_argument("GMRES requires a finite residual scale and nonnegative finite tolerance.");
+   if (Info)
+      *Info = {};
    double const Target = tol;
    Vector r = Precondition(b - MatVecMultiply(x));
    double beta = norm_frob(r);
@@ -221,6 +251,8 @@ Solve(Vector& x, MultiplyFunc MatVecMultiply, double normb, Vector const& b,
          if (Extension == 0)
             break;
       }
+      if (Info && Verbose > 1)
+         Info->Observe(H, i + int(Singular));
       if (i == 0)
          return 1;
       Vector Delta = x;
@@ -236,7 +268,11 @@ Solve(Vector& x, MultiplyFunc MatVecMultiply, double normb, Vector const& b,
       beta = norm_frob(Next);
       double const Achieved = beta / normb;
       if (!(Achieved < tol))
+      {
+         if (Info && std::isfinite(Achieved) && !Singular)
+            Info->Stagnated = true;
          return 1;
+      }
       x = std::move(Candidate);
       r = std::move(Next);
       tol = Achieved;
@@ -305,7 +341,8 @@ template <typename Vector, typename MultiplyFunc, typename Preconditioner>
 int
 GmResRefineOrtho(Vector& x, Vector const& OrthoLeft, Vector const& OrthoRight,
                  MultiplyFunc MatVecMultiply, double cond, Vector const& b, int m,
-                 int& max_iter, double& tol, Preconditioner P, int Verbose = 0)
+                 int& max_iter, double& tol, Preconditioner P, int Verbose = 0,
+                 GmResDiagnostics* Info = nullptr)
 {
    x *= 0.0;
    auto Project = [&](Vector& v) {
@@ -316,7 +353,7 @@ GmResRefineOrtho(Vector& x, Vector const& OrthoLeft, Vector const& OrthoRight,
    };
    int Iter = 0;
    int Ret = GmResDetail::Solve(x, MatVecMultiply, norm_frob(P(b)) * cond, b, m,
-                                Iter, max_iter, tol, P, Verbose, Project);
+                                Iter, max_iter, tol, P, Verbose, Project, Info);
    max_iter = Iter;
    return Ret;
 }

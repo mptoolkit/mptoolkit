@@ -355,6 +355,21 @@ struct MultiplicationInterface<S, T, AnyScalar<S>, AnyScalar<T>,
    result_type operator()(S x, T y) const { return x*y; }
 };
 
+// Tensor recoupling coefficients and representation degrees are doubles.
+// std::complex requires its real multiplier to have the same precision.
+template <>
+struct Multiplication<double, std::complex<long double>>
+{
+   using first_argument_type = double;
+   using second_argument_type = std::complex<long double>;
+   using result_type = second_argument_type;
+
+   result_type operator()(double x, second_argument_type y) const
+   {
+      return static_cast<long double>(x) * y;
+   }
+};
+
 template <typename S, typename T, typename Si, typename Ti>
 struct DirectProductInterface<S, T, AnyScalar<Si>, AnyScalar<Ti> >
    : MultiplicationInterface<S, T, AnyScalar<Si>, AnyScalar<Ti> > {};
