@@ -635,6 +635,10 @@ mptk_add_executable(test-local-fidelity tests/test-local-fidelity.cpp tests)
 add_test(NAME algorithms.local-fidelity COMMAND test-local-fidelity)
 set_tests_properties(algorithms.local-fidelity PROPERTIES TIMEOUT 30)
 
+mptk_add_executable(test-gmres tests/test-gmres.cpp tests)
+add_test(NAME algorithms.gmres COMMAND test-gmres)
+set_tests_properties(algorithms.gmres PROPERTIES TIMEOUT 30)
+
 mptk_add_executable(test-kondo tests/helpers/test-kondo.cpp tests)
 add_test(NAME models.kondo COMMAND test-kondo)
 set_tests_properties(models.kondo PROPERTIES TIMEOUT 30)
