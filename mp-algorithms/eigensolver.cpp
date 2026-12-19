@@ -466,11 +466,17 @@ LocalEigensolver::Solve(StateComponent& C,
          	RHS, SubspaceSize, LastIter_, LastTol_, Verbose-1);
          }
 
-         // normalization
+         // GMRES can stagnate at its zero starting vector, for example
+         // when the first Krylov direction is perpendicular to the RHS.
          double CNorm = norm_frob(C);
-         //TRACE(CNorm);
-         // Adjust tol by CNorm to give a more realistic estimate
-         //LastTol_ /= CNorm;
+         if (CNorm == 0)
+         {
+            std::cerr << "Warning: shift-invert GMRES returned a zero vector, keeping the input state.\n";
+            C = RHS;
+            CNorm = norm_frob(C);
+         }
+         if (!(CNorm > 0 && std::isfinite(CNorm)))
+            throw std::runtime_error("Invalid shift-invert GMRES state norm.");
          C *= 1.0 / CNorm;
          LastEnergy_ = inner_prod(C, MPSMultiply(LeftBlockHam, H, RightBlockHam)(C));
       }

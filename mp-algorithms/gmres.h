@@ -149,8 +149,6 @@ Solve(Vector& x, MultiplyFunc MatVecMultiply, double normb, Vector const& b,
 
    while (iter < max_iter)
    {
-      if (!(beta > 0 && std::isfinite(beta)))
-         return 1;
       double resid = tol;
       R.clear();
       std::vector<Vector> v;  // the krylov vectors
@@ -311,6 +309,9 @@ GmResRefineOrtho(Vector& x, Vector const& OrthoLeft, Vector const& OrthoRight,
 {
    x *= 0.0;
    auto Project = [&](Vector& v) {
+      // Reorthogonalize before evaluating the residual. Projecting
+      // again after convergence would change the verified solution.
+      v -= std::conj(inner_prod(v, OrthoLeft)) * OrthoRight;
       v -= std::conj(inner_prod(v, OrthoLeft)) * OrthoRight;
    };
    int Iter = 0;
