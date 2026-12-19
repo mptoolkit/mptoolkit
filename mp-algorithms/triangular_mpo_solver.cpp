@@ -32,7 +32,8 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               int Degree, double Tol,
               double UnityEpsilon, int Verbose)
 {
-   SolveMPO_Left(EMatK, Psi, QShift, Op, LeftIdentity, RightIdentity, DefaultTCond, NeedFinalMatrix, Degree, Tol, UnityEpsilon, Verbose);
+   SolveMPO_Left(EMatK, Psi, QShift, Op, LeftIdentity, RightIdentity, 1.0,
+                 NeedFinalMatrix, Degree, Tol, UnityEpsilon, Verbose);
 }
 
 void

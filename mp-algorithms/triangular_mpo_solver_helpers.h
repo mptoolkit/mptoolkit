@@ -31,6 +31,9 @@
 // Binomial coefficient
 long Binomial(int n, int k);
 
+void CheckTriangularSolve(int Status, int Iter, double Achieved, double Target,
+                          int Verbose, bool Projected, bool AllowIncomplete);
+
 template <typename Func>
 MatrixOperator
 LinearSolve(Func F, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0)
@@ -44,39 +47,23 @@ template <typename Func>
 void
 LinearSolve(MatrixOperator& x, Func F, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0)
 {
-   int MaxIter = getenv_or_default("MP_GMRES_MAXITER", 10000);
-   int m = 30;     // krylov subspace size
-   int iter = 0;   // total number of iterations performed
-
-   double normb = norm_frob(Rhs);
-
-   int Ret = GmResRefine(x, F, Rhs, m, MaxIter, Tol, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
-
-   if (Ret != 0)
-   {
-      // failed
-      PANIC("Linear solver failed to converge after max_iter iterations")(MaxIter);
-   }
+   int Iter = getenv_or_default("MP_GMRES_MAXITER", 10000);
+   double Achieved = Tol;
+   int const Ret = GmResRefine(x, F, Rhs, 30, Iter, Achieved, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
+   CheckTriangularSolve(Ret, Iter, Achieved, Tol, Verbose, false, false);
 }
 
 template <typename Func>
 void
-LinearSolveOrtho(MatrixOperator& x, MatrixOperator const& OrthoLeft, MatrixOperator const& OrthoRight, Func F, double Fcond, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0)
+LinearSolveOrtho(MatrixOperator& x, MatrixOperator const& OrthoLeft, MatrixOperator const& OrthoRight,
+                 Func F, double Fcond, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0,
+                 bool AllowIncomplete = false)
 {
-   int MaxIter = getenv_or_default("MP_GMRES_MAXITER", 10000);
-   int m = 30;     // krylov subspace size
-   int iter = 0;   // total number of iterations performed
-
-   double normb = 1.0; // norm_frob(Rhs);      // this could be norm_frob(Rhs) * condition number of F?
-
-
-   int Ret = GmResRefineOrtho(x, OrthoLeft, OrthoRight, F, Fcond, Rhs, m, MaxIter, Tol, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
-
-   if (Ret != 0)
-   {
-      // failed
-      PANIC("Linear solver failed to converge after max_iter iterations")(MaxIter);
-   }
+   int Iter = getenv_or_default("MP_GMRES_MAXITER", 10000);
+   double Achieved = Tol;
+   int const Ret = GmResRefineOrtho(x, OrthoLeft, OrthoRight, F, Fcond, Rhs, 30, Iter, Achieved,
+                                    LinearAlgebra::Identity<MatrixOperator>(), Verbose);
+   CheckTriangularSolve(Ret, Iter, Achieved * Fcond, Tol * Fcond, Verbose, true, AllowIncomplete);
 }
 
 
@@ -136,7 +123,7 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
                                double TCond,
                                bool HasEigenvalue1,
                                double Tol,
-                               int Verbose);
+                               int Verbose, bool AllowIncomplete = false);
 
 KMatrixPolyType
 DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
@@ -164,7 +151,7 @@ DecomposePerpendicularPartsRight(MatrixPolyType const& C, std::complex<double> K
                                  double TCond,
                                  bool HasEigenvalue1,
                                  double Tol,
-                                 int Verbose);
+                                 int Verbose, bool AllowIncomplete = false);
 
 KMatrixPolyType
 DecomposePerpendicularPartsRight(KMatrixPolyType const& C,

@@ -639,6 +639,18 @@ mptk_add_executable(test-gmres tests/test-gmres.cpp tests)
 add_test(NAME algorithms.gmres COMMAND test-gmres)
 set_tests_properties(algorithms.gmres PROPERTIES TIMEOUT 30)
 
+mptk_add_executable(test-triangular-mpo-solver tests/test-triangular-mpo-solver.cpp tests)
+add_test(NAME algorithms.triangular-mpo-solver COMMAND test-triangular-mpo-solver)
+add_test(NAME algorithms.triangular-mpo-limit COMMAND test-triangular-mpo-solver limited)
+set_tests_properties(algorithms.triangular-mpo-solver PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "MP_GMRES_MAXITER=1000;OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+set_tests_properties(algorithms.triangular-mpo-limit PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "MP_GMRES_MAXITER=30;OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
 mptk_add_executable(test-kondo tests/helpers/test-kondo.cpp tests)
 add_test(NAME models.kondo COMMAND test-kondo)
 set_tests_properties(models.kondo PROPERTIES TIMEOUT 30)

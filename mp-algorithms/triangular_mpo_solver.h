@@ -47,14 +47,14 @@ double const DefaultEigenUnityEpsilon = 1E-12;
 // default tolerance for eigensolver and linear solver.  This is also a bit small in some cases.
 double const DefaultTol = 1E-14;
 
-// To get a proper stopping criteria, the GMRES needs the condition number of (1-T) operator. We can get a good estimate of
-// this condition number of we know the correlation length (i.e. the next leading eigenvalue of T).  We can assume that the
-// smallest eigenvalue of T will be ~ 0, so the largest magnitude eigenvalue of (1-T) will be ~1. So hence the condition number
-// is <= 1 / smallest_evalue_of(1-T), which is 1 / 1-|lambda_1|, which is approximately the correlation length.
-// Note that this is only a bound on the condition number, since lambda_1 may be complex and not near 1.0, even if it has
-// a magnitude near 1.0.
+// Legacy scale for the excitation-ansatz equations. For ordinary
+// expectation values and Hamiltonian environments we use 1.0. The
+// cross expectation solver gets an explicit estimate from its caller.
 double const DefaultTCond = 1E5;
 
+// Tol is relative to the norm of each source. Passing an explicit TCond
+// multiplies the allowable relative residual for projected solves by TCond.
+//
 // Solve an MPO in the left-handed sense, as x_L * Op = lambda * x_L
 // We currently assume there is only one eigenvalue 1 of the transfer operator.
 // The LeftIdentity and RightIdentity are the right and left eigenmatrices of the
@@ -86,7 +86,7 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               bool NeedFinalMatrix, int Degree = 0, double Tol = DefaultTol,
               double EigenUnityEpsilon = DefaultEigenUnityEpsilon, int Verbose = 0);
 
-// This version uses a default value for the condition numner
+// Source-relative tolerance (TCond = 1).
 void
 SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               LinearWavefunction const& Psi, QuantumNumber const& QShift,
