@@ -19,6 +19,8 @@
 
 #include "basic_triangular_mpo.h"
 #include "common/statistics.h"
+#include <algorithm>
+#include <numeric>
 
 enum class OptimizationChoice { Delinearize, Deparallelize, QR, None };
 
@@ -127,8 +129,47 @@ operator<<(std::ostream& out, BasicTriangularMPO const& op)
    return out << op.data();
 }
 
-void deparallelize(BasicTriangularMPO& Op)
+// At the cell boundary a parallel row can change the polynomial read out
+// of a diagonal channel. For example, (Sz)^2 = I/4 lets a pair of open
+// bonds in H^3 merge into the final identity row. Intermediate diagonal
+// channels also carry independent integration constants. Keep them separate
+// in both directions. Inside the cell only the contracted map matters.
+static std::vector<bool> ProtectedChannels(BasicTriangularMPO const& Op, TriangularMPOBoundary Boundary)
 {
+   // Propagate the largest source index reaching each column through the
+   // sparse tensors. Upper triangularity makes j the largest possible source
+   // of column j on return. Count structural paths even if they cancel.
+   std::vector<int> Source(Op.front().size1());
+   std::iota(Source.begin(), Source.end(), 0);
+   for (auto const& Site : Op)
+   {
+      std::vector<int> Next(Site.size2(), -1);
+      for (auto Row = iterate(Site.data()); Row; ++Row)
+         for (auto Entry = iterate(Row); Entry; ++Entry)
+            Next[Entry.index2()] = std::max(Next[Entry.index2()], Source[Entry.index1()]);
+      Source.swap(Next);
+   }
+   std::vector<bool> Result(Source.size());
+   for (int j = 0; j < int(Source.size()); ++j)
+      Result[j] = Source[j] >= j;
+
+   // In a translated sum, a short term may have been extended to the
+   // longest term's support. Absorb matching prefixes and suffixes when
+   // first assembling that sum, keeping intermediate string channels fixed.
+   if (Boundary == TriangularMPOBoundary::TrimPadding && !Result.empty())
+   {
+      Result.front() = false;
+      Result.back() = false;
+   }
+   return Result;
+}
+
+static void deparallelize(BasicTriangularMPO& Op, TriangularMPOBoundary Boundary)
+{
+   if (Op.empty())
+      return;
+
+   std::vector<bool> const Interior;
    bool Reduced = true; // flag to indicate that we reduced a dimension
    // loop until we do a complete sweep with no reduction in dimensions
    while (Reduced)
@@ -136,26 +177,26 @@ void deparallelize(BasicTriangularMPO& Op)
       Reduced = false;
 
       // Working left to right, optimize the Basis2
-      SimpleOperator T = TruncateBasis2(Op.front());
-      if (T.size1() != T.size2())
-         Reduced = true;
-      for (int i = 1; i < Op.size(); ++i)
+      auto Protected = ProtectedChannels(Op, Boundary);
+      SimpleOperator T;
+      for (int i = 0; i < Op.size(); ++i)
       {
-         Op[i] = T * Op[i];
-         T = TruncateBasis2(Op[i]);
+         if (i > 0)
+            Op[i] = T * Op[i];
+         T = TruncateBasis2(Op[i], i == Op.size()-1 ? Protected : Interior);
          if (T.size1() != T.size2())
             Reduced = true;
       }
       Op.front() = T * Op.front();
 
       // Working right to left, optimize Basis1
-      T = TruncateBasis1(Op.back());
-      if (T.size1() != T.size2())
-         Reduced = true;
-      for (int i = Op.size()-2; i >= 0; --i)
+      // The preceding sweep may have renumbered the boundary.
+      Protected = ProtectedChannels(Op, Boundary);
+      for (int i = Op.size()-1; i >= 0; --i)
       {
-         Op[i] = Op[i] * T;
-         T = TruncateBasis1(Op[i]);
+         if (i < Op.size()-1)
+            Op[i] = Op[i] * T;
+         T = TruncateBasis1(Op[i], i == 0 ? Protected : Interior);
          if (T.size1() != T.size2())
             Reduced = true;
       }
@@ -172,14 +213,14 @@ BasicTriangularMPO gauge_flip(BasicTriangularMPO const& Op)
    return Result;
 }
 
-void optimize(BasicTriangularMPO& Op)
+void optimize(BasicTriangularMPO& Op, TriangularMPOBoundary Boundary)
 {
    switch (BasicTriangularMPOOptimization)
    {
    case OptimizationChoice::None:
       break;
    case OptimizationChoice::Deparallelize:
-      deparallelize(Op);
+      deparallelize(Op, Boundary);
       break;
    default:
       WARNING("Unsupported BasicTriangularMPO optimization");

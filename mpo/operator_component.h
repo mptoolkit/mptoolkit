@@ -31,6 +31,7 @@
 #include "tensor/tensorsum.h"
 #include "mps/state_component.h"
 #include "operator_utilities.h"
+#include <vector>
 
 using Tensor::BasisList;
 using Tensor::VectorBasis;
@@ -402,22 +403,20 @@ OperatorComponent flip_conj(OperatorComponent const& A);
 // transpose operation on the 4-index tensor.
 OperatorComponent exchange(OperatorComponent const& A);
 
-// Basis truncation via removal of parallel components.
-// Returns the operator P such that P * A' = A
-// This function preserves the last row of the MPO intact
-// (which is required to preserve upper triangular MPO's)
+// Basis truncation via removal of parallel components. A nonempty protected
+// mask marks indices that must neither be removed nor absorb other indices.
+// Returns P such that P * A' = A. Prefer later rows as representatives.
 SimpleOperator
-TruncateBasis1(OperatorComponent& A);
+TruncateBasis1(OperatorComponent& A, std::vector<bool> const& Protected = {});
 
 SimpleOperator
 TruncateBasis1MkII(OperatorComponent& A, double Epsilon = 0.0);
 
 // Basis truncation via removal of parallel components.
 // Returns the operator P such that A' * P = A
-// This function preserves the first column of the MPO intact
-// (which is required to preserve upper triangular MPO's)
+// Prefer earlier columns as representatives. The same protection rule applies.
 SimpleOperator
-TruncateBasis2(OperatorComponent& A);
+TruncateBasis2(OperatorComponent& A, std::vector<bool> const& Protected = {});
 
 SimpleOperator
 TruncateBasis2MkII(OperatorComponent& A, double Epsilon = 0.0);

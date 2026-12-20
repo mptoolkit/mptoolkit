@@ -246,7 +246,12 @@ std::vector<int> Dependencies_E(BasicTriangularMPO const& m);
 
 BasicTriangularMPO gauge_flip(BasicTriangularMPO const& Op);
 
-void optimize(BasicTriangularMPO& Op);
+// Only when first summing translated finite terms, padding on either
+// side may be absorbed into the exterior strings. For an established
+// operator the boundary indices already select specific matrix elements.
+enum class TriangularMPOBoundary { Preserve, TrimPadding };
+
+void optimize(BasicTriangularMPO& Op, TriangularMPOBoundary Boundary = TriangularMPOBoundary::Preserve);
 
 // optimize the representation using qr_decomposition
 void qr_optimize(BasicTriangularMPO& Op);
