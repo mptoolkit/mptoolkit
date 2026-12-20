@@ -18,6 +18,8 @@
 // ENDHEADER
 
 #include "mixed_canonical.h"
+#include "linearalgebra/arpack_wrapper.h"
+#include "mps/packunpack.h"
 #include "tensor/tensor_eigen.h"
 #include <algorithm>
 #include <cmath>
@@ -105,6 +107,7 @@ struct Sweep
    MatrixOperator Next;
    Sites Isometries;
    double LogScale = 0;
+   std::vector<double> SiteScale;
 };
 
 // Keep the usual fast norm in the ordinary range. If squaring entries
@@ -134,7 +137,10 @@ Sweep sweep(Sites const& raw, QuantumNumber const& q, MatrixOperator x, bool lef
    Sweep result;
    int const n = raw.size();
    if (materialize)
+   {
       result.Isometries.resize(n);
+      result.SiteScale.resize(n);
+   }
    for (int step = 0; step < n; ++step)
    {
       int const j = left ? step : n-1-step;
@@ -151,22 +157,30 @@ Sweep sweep(Sites const& raw, QuantumNumber const& q, MatrixOperator x, bool lef
       {
          // x M = a A_L x', A_L is a column isometry on the supported space.
          Factors f(ReshapeBasis1(x * M), materialize ? Factors::Both : Factors::Right);
-         result.LogScale += f.normalize();
+         double const scale = f.normalize();
+         result.LogScale += scale;
          // Carry D V^dagger through interior cuts. Keeping D on the
          // outside avoids burying small rows in a dense positive matrix.
          bool const seam = j == n-1;
          if (materialize)
+         {
+            result.SiteScale[j] = std::exp(-scale);
             result.Isometries[j] = ReshapeFromBasis1(seam ? f.U * f.Vh : f.U, M.LocalBasis(), x.Basis1());
+         }
          x = seam ? f.positive_right() : f.D * f.Vh;
       }
       else
       {
          // M x = b x' A_R, A_R is a row isometry.
          Factors f(ReshapeBasis2(M * x), materialize ? Factors::Both : Factors::Left);
-         result.LogScale += f.normalize();
+         double const scale = f.normalize();
+         result.LogScale += scale;
          bool const seam = j == 0;
          if (materialize)
+         {
+            result.SiteScale[j] = std::exp(-scale);
             result.Isometries[j] = ReshapeFromBasis2(seam ? f.U * f.Vh : f.Vh, M.LocalBasis(), x.Basis2());
+         }
          x = seam ? f.positive_left() : f.U * f.D;
       }
    }
@@ -218,10 +232,13 @@ MatrixOperator extrapolate(Sample const& now, std::deque<Sample> const& history,
    double const floor = 1024 * std::numeric_limits<double>::epsilon();
    if (basis.empty() && (residual > floor || slowConvergence))
       trial = now.Image + (0.25 / std::max(floor, residual)) * now.Error;
-   // A large backward extrapolation can select a smaller growth rate
-   // when two invariant blocks nearly tie. Keep short corrections for
-   // oscillatory modes and redirect only large steps along the sweep.
-   else if (length > 8 * residual && std::real(inner_prod(delta, now.Error)) < 0)
+   // Do not extrapolate backwards past the input of this sweep. That
+   // can converge to a subdominant invariant block even with a modest
+   // correction if that block has a large multiplicity. For a contractive
+   // scalar mode z the correction is z/(1-z) times the residual, whose
+   // real coefficient is at least -1/2 even for oscillatory modes.
+   else if (double const projection = std::real(inner_prod(delta, now.Error));
+            projection < -residual * residual || (length > 8 * residual && projection < 0))
       trial = now.Image + (std::min(0.25, length) / residual) * now.Error;
    else if (length > 0.5)
       trial = now.Image + (0.5 / length) * delta;
@@ -236,6 +253,8 @@ struct Gauge
    Sweep Cell;
    double Error;
    int Steps;
+   int Solves = 0;
+   int Matvecs = 0;
 };
 
 // Near closure a tiny direction can still have a large relative error.
@@ -308,7 +327,7 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       if (error <= options.Tolerance * 0.03 || (stalled && error <= options.Tolerance * 0.1))
       {
          // A change of basis would repeat the refinement sweeps.
-         // Wait until solve_gauge has selected the final basis.
+         // Wait until polish_gauge has selected the final basis.
          if (preliminary)
             return {seed, std::move(cell), error, step};
          return refine(raw, q, left, options, {seed, std::move(cell), error, step});
@@ -376,8 +395,8 @@ void finish_gauge(Gauge& g, Sites const& raw, QuantumNumber const& q, bool left)
 // Re-express the input at the seam in the singular basis of a first
 // estimate. This lets subsequent sweeps resolve a small row or column
 // directly instead of by cancellation between order-one entries.
-Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
-                  MixedCanonicalOptions options, MatrixOperator const* initial = nullptr)
+Gauge polish_gauge(Sites const& raw, QuantumNumber const& q, bool left,
+                   MixedCanonicalOptions options, MatrixOperator const* initial)
 {
    auto first = iterate_gauge(raw, q, left, options, true, initial);
    if (first.Steps == options.MaxSweeps)
@@ -419,6 +438,159 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    A.front() = ul * A.front();
    A.back() = A.back() * herm(ur);
    g.Steps += first.Steps;
+   return g;
+}
+
+// For a left sweep X M = A X', freeze A and solve A^dagger X M = lambda X.
+// The other orientation uses M Y B^dagger = lambda Y. Contract the original
+// cell on the unfrozen leg so a stale split cannot change the target state.
+std::optional<MatrixOperator>
+frozen_gauge(Sites const& raw, QuantumNumber const& q, bool left, Sweep const& trial,
+             MatrixOperator const& x, double error, int& matvecs)
+{
+   auto apply = [&](MatrixOperator y)
+   {
+      ++matvecs;
+      int const n = raw.size();
+      for (int step = 0; step < n; ++step)
+      {
+         int const j = left ? step : n-1-step;
+         auto const& a = trial.Isometries[j];
+         y = left ? operator_prod(herm(a), y, raw[j]) : operator_prod(raw[j], y, herm(a));
+         // Avoid exponentiating a potentially very large cell log amplitude.
+         y *= trial.SiteScale[j];
+      }
+      return delta_shift(y, left ? q : adjoint(q));
+   };
+   ApplyToPackedOperator op(apply, x);
+   std::vector<std::complex<double>> guess(op.pack_size()), vector;
+   op.pack(x, guess.data());
+   double const tol = std::clamp(0.005 * error, 3E-15, 1E-4);
+   auto eigen = LinearAlgebra::DiagonalizeARPACK(
+      op, op.pack_size(), 1, LinearAlgebra::WhichEigenvalues::LargestReal, guess.data(),
+      tol, &vector, 32, false, 0, 256);
+   if (vector.empty() || !(eigen[0].real() > 0) || !std::isfinite(std::abs(eigen[0])))
+      return std::nullopt;
+   auto y = op.unpack(vector.data());
+   double const norm = norm_frob(y);
+   if (!(norm > 0 && std::isfinite(norm)))
+      return std::nullopt;
+   // Remove the arbitrary phase and unitary without ever squaring the factor.
+   Factors f(std::move(y), left ? Factors::Right : Factors::Left);
+   f.normalize();
+   return left ? f.positive_right() : f.positive_left();
+}
+
+struct GaugeStart
+{
+   std::optional<MatrixOperator> Seed;
+   int Steps = 0, Solves = 0, Matvecs = 0;
+};
+
+void prepare_gauge(Sites const& raw, QuantumNumber const& q, bool left,
+                   MixedCanonicalOptions const& options, MatrixOperator const* initial,
+                   GaugeStart& start)
+{
+   auto const& bond = left ? raw.front().Basis1() : raw.back().Basis2();
+   auto const& split = left ? options.LeftSplit : options.RightSplit;
+   // The ordinary iteration is cheap on small cuts. Also keep enough of
+   // the sweep budget for final refinement or a restart from the identity.
+   int const limit = options.MaxSweeps / 2;
+   if (limit < 8)
+      return;
+   MatrixOperator x;
+   if (split)
+   {
+      double const norm = norm_frob(*split);
+      if (!(norm > 0 && std::isfinite(norm)))
+         return;
+      Factors f(*split, left ? Factors::Right : Factors::Left);
+      f.normalize();
+      x = left ? f.positive_right() : f.positive_left();
+   }
+   auto const size = PackMatrixOperator(bond, bond).size();
+   if (size < 32 || size > std::numeric_limits<int>::max() / 32)
+   {
+      if (split)
+      {
+         ++start.Steps;
+         auto next = sweep(raw, q, x, left).Next;
+         if (norm_frob(next - x) <= options.Tolerance * 0.1)
+            start.Seed = std::move(x);
+      }
+      return;
+   }
+   if (initial)
+      x = normalized(*initial);
+   else if (!split)
+   {
+      x = normalized(MatrixOperator::make_identity(bond));
+      for (int i = 0; i < 4; ++i)
+      {
+         auto next = sweep(raw, q, x, left).Next;
+         ++start.Steps;
+         if (norm_frob(next - x) <= options.Tolerance * 0.1)
+         {
+            start.Seed = std::move(x);
+            return;
+         }
+         x = std::move(next);
+      }
+   }
+
+   double best = std::numeric_limits<double>::infinity();
+   while (start.Steps + 2 <= limit && start.Solves < options.MaxGaugeUpdates)
+   {
+      auto trial = sweep(raw, q, x, left, true);
+      ++start.Steps;
+      double const error = norm_frob(trial.Next - x);
+      if (error < best)
+      {
+         best = error;
+         start.Seed = x;
+      }
+      if (error <= options.Tolerance * 0.14)
+         return;
+      ++start.Solves;
+      auto y = frozen_gauge(raw, q, left, trial, x, error, start.Matvecs);
+      if (!y)
+         return;
+      // A frozen eigenvector is only a proposal. Refresh the isometries
+      // even after a temporary rise in the nonlinear closure error. Keep
+      // the best checked factor in case the outer iteration stalls.
+      auto next = sweep(raw, q, *y, left).Next;
+      ++start.Steps;
+      double const defect = norm_frob(next - *y);
+      if (defect < best)
+      {
+         best = defect;
+         start.Seed = *y;
+      }
+      x = std::move(next);
+   }
+}
+
+Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
+                  MixedCanonicalOptions options, MatrixOperator const* initial = nullptr)
+{
+   GaugeStart start;
+   if (options.History && options.MaxGaugeUpdates)
+   {
+      try
+      {
+         prepare_gauge(raw, q, left, options, initial, start);
+      }
+      catch (EmptyFactor const&)
+      {
+         // A deficient guess can land in an annihilated sector.
+         start.Seed.reset();
+      }
+   }
+   options.MaxSweeps -= start.Steps;
+   auto g = polish_gauge(raw, q, left, options, start.Seed ? &*start.Seed : initial);
+   g.Steps += start.Steps;
+   g.Solves = start.Solves;
+   g.Matvecs = start.Matvecs;
    return g;
 }
 
@@ -474,6 +646,7 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
       for (int k = 0; full && k < D.Basis1().dim(i); ++k)
          full = D(i,i)(k,k) > 0;
    }
+   int priorSolves = 0, priorMatvecs = 0;
    if (full && error > options.Tolerance * 0.03)
    {
       auto warm = solve_gauge(raw, q, false, remaining, &cell.Next);
@@ -483,8 +656,13 @@ Gauge right_gauge(Sites const& raw, QuantumNumber const& q, double logScale,
          return warm;
       }
       remaining.MaxSweeps -= warm.Steps;
+      priorSolves = warm.Solves;
+      priorMatvecs = warm.Matvecs;
+      remaining.MaxGaugeUpdates -= priorSolves;
    }
    auto result = solve_gauge(raw, q, false, remaining);
+   result.Solves += priorSolves;
+   result.Matvecs += priorMatvecs;
    result.Steps += options.MaxSweeps - remaining.MaxSweeps;
    return result;
 }
@@ -681,8 +859,16 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
        || Psi.Basis1() != delta_shift(Psi.Basis2(), QShift))
       throw std::invalid_argument("Expected a nonempty iMPS with compatible boundary shift");
    if (!(options.Tolerance > 0 && options.Tolerance < 1) || options.MaxSweeps <= 0
-       || !(options.RankTolerance >= 0 && options.RankTolerance < 1) || options.History < 0)
+       || !(options.RankTolerance >= 0 && options.RankTolerance < 1) || options.History < 0
+       || options.MaxGaugeUpdates < 0)
       throw std::invalid_argument("Invalid mixed canonicalization options");
+   if ((options.LeftSplit && options.RightSplit)
+       || (options.RightBoundary && (options.LeftSplit || options.RightSplit))
+       || (options.LeftSplit && (options.LeftSplit->Basis2() != Psi.Basis1()
+                               || !is_scalar(options.LeftSplit->TransformsAs())))
+       || (options.RightSplit && (options.RightSplit->Basis1() != Psi.Basis2()
+                                || !is_scalar(options.RightSplit->TransformsAs()))))
+      throw std::invalid_argument("Incompatible boundary split for mixed canonicalization");
    Sites raw;
    for (auto const& a : Psi)
    {
@@ -701,6 +887,39 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
    auto left = solve_gauge(raw, QShift, true, options);
    auto right = right_gauge(raw, QShift, left.Cell.LogScale, options);
    MixedCanonicalResult result;
+   result.GaugeSolves = left.Solves + right.Solves;
+   result.GaugeMatvecs = left.Matvecs + right.Matvecs;
+   // A projected split can close perfectly on a subdominant invariant
+   // block. Independent growth rates and common support must still agree.
+   if (result.GaugeSolves || options.LeftSplit || options.RightSplit)
+   {
+      // Keep a closed gauge with the higher growth rate. Restarting both
+      // sides can let the same subdominant block win twice.
+      bool const closed = std::max(left.Error, right.Error) <= options.Tolerance;
+      bool const disagree = closed && !same_scale(left.Cell.LogScale, right.Cell.LogScale, options.Tolerance);
+      bool const disjoint = closed && !disagree
+                         && norm_frob(left.Seed * delta_shift(right.Seed, QShift)) == 0;
+      bool const weakerLeft = disagree && left.Cell.LogScale < right.Cell.LogScale;
+      auto retry = [&](Gauge& g, bool side)
+      {
+         if (g.Steps >= options.MaxSweeps)
+            return;
+         auto cold = options;
+         cold.MaxSweeps -= g.Steps;
+         cold.MaxGaugeUpdates -= g.Solves;
+         cold.LeftSplit.reset();
+         cold.RightSplit.reset();
+         auto fresh = solve_gauge(raw, QShift, side, cold);
+         fresh.Steps += g.Steps;
+         result.GaugeSolves += fresh.Solves;
+         result.GaugeMatvecs += fresh.Matvecs;
+         g = std::move(fresh);
+      };
+      if (left.Error > options.Tolerance || disjoint || weakerLeft)
+         retry(left, true);
+      if (right.Error > options.Tolerance || disjoint || (disagree && !weakerLeft))
+         retry(right, false);
+   }
    result.Sweeps = std::max(left.Steps, right.Steps);
    result.GaugeResidual = std::max(left.Error, right.Error);
    double const logL = left.Cell.LogScale, logR = right.Cell.LogScale;

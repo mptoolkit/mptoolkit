@@ -99,7 +99,7 @@ template <typename MultFunc>
 Vector<std::complex<double>>
 DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, std::complex<double> const* InitialGuess, double tol,
                   std::vector<std::complex<double>>* OutputVectors,
-                  int ncv, bool Sort, int Verbose)
+                  int ncv, bool Sort, int Verbose, int TryMaxIterations)
 {
    std::set<WhichEigenvalues> ValidEigenvaluesComplex = { WhichEigenvalues::LargestMagnitude, WhichEigenvalues::SmallestMagnitude, WhichEigenvalues::LargestReal, WhichEigenvalues::SmallestReal, WhichEigenvalues::LargestImag, WhichEigenvalues::SmallestImag };
 
@@ -116,7 +116,11 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
    std::lock_guard<std::mutex> Lock(detail::ArpackMutex);
 
    // save the arpack debug log level so we can restore it later
-   int DebugOutputLevelSave = ARPACK::debug().mceupd;
+   struct RestoreDebug
+   {
+      int Level = ARPACK::debug().mceupd;
+      ~RestoreDebug() { ARPACK::debug().mceupd = Level; }
+   } restore;
    ARPACK::debug().mceupd = Verbose;
 
    LinearAlgebra::Vector<std::complex<double>> Result;
@@ -160,6 +164,12 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
    }
    else
    {
+      auto failed = [&]()
+      {
+         if (OutputVectors)
+            OutputVectors->clear();
+         return Vector<std::complex<double>>{};
+      };
       // arpack parameters
       int ido = 0;  // first call
       char bmat = 'I'; // standard eigenvalue problem
@@ -171,7 +181,7 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
       int const ldv = n;
       ARPACK::iparam_t iparam;
       iparam.ishift = 1;      // exact shifts
-      iparam.mxiter = 10000;  // maximum number of arnoldi iterations (restarts?)
+      iparam.mxiter = TryMaxIterations > 0 ? TryMaxIterations : 10000;
       iparam.mode = 1;  // ordinary eigenvalue problem
       ARPACK::zn_ipntr_t ipntr;
       std::vector<std::complex<double>> workd(3*n);
@@ -196,6 +206,8 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
       ARPACK::znaupd(&ido, bmat, n, w.c_str(), nev, tol, &resid[0], ncv,
                      &v[0], ldv, &iparam, &ipntr, &workd[0],
                      &workl[0], lworkl, &rwork[0], &info);
+      if (TryMaxIterations > 0 && info < 0)
+         return failed();
       CHECK(info >= 0)(info)(n)(nev)(ncv);
 
       while (ido != 99)
@@ -209,12 +221,16 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
          }
          else
          {
+            if (TryMaxIterations > 0)
+               return failed();
             PANIC("unexpected reverse communication operation.")(ido);
          }
 
          ARPACK::znaupd(&ido, bmat, n, w.c_str(), nev, tol, &resid[0], ncv,
                         &v[0], ldv, &iparam, &ipntr, &workd[0],
                         &workl[0], lworkl, &rwork[0], &info);
+         if (TryMaxIterations > 0 && info < 0)
+            return failed();
          if (info == -9)
          {
             // info == -9 indicates that the starting vector is zero.  Since we have already done a matrix-vector
@@ -245,6 +261,9 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
          std::cerr << "Finished ARPACK, nev=" << nev << ", ncv=" << ncv << ", NumMultiplies=" << NumMultiplies << " " << iparam << std::endl;
       }
 
+      if (TryMaxIterations > 0 && (info != 0 || iparam.nconv < nev))
+         return failed();
+
       // get the eigenvalues
       bool rvec = OutputVectors != nullptr; // should we calculate eigenvectors?
       char howmny = 'A';
@@ -258,6 +277,8 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
                      bmat, n, w.c_str(), nev, tol, &resid[0], ncv, &v[0], ldv,
                      &iparam, &ipntr, &workd[0],
                      &workl[0], lworkl, &rwork[0], &info);
+      if (TryMaxIterations > 0 && info != 0)
+         return failed();
       CHECK(info >= 0)("arpack::zneupd")(info)(nev)(ncv);
 
       Result = LinearAlgebra::Vector<std::complex<double>>(nev);
@@ -306,9 +327,6 @@ DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, st
       if (OutputVectors)
          OutputVectors->resize(n*NumEigen);
    }
-
-   // restore the ARPACK debug log level before returning
-   ARPACK::debug().mceupd = DebugOutputLevelSave;
 
    return Result;
 }

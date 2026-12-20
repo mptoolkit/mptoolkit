@@ -12,6 +12,8 @@
 
 #include "wavefunction/mixed_canonical.h"
 #include "interface/inittemp.h"
+#include "linearalgebra/arpack_wrapper.h"
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <iostream>
@@ -20,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 void test_mixed_symmetry();
 
@@ -232,6 +235,70 @@ void test_right_boundary()
            "Zero boundary guess prevented recovery");
 }
 
+void test_gauge_fallback()
+{
+   // A failed optional solve must not abort, invent an eigenvector or
+   // leave the next caller with stale output.
+   constexpr int n = 64;
+   std::vector<Complex> x(n, 1.), v(n, 1.);
+   auto zero = [](Complex const*, Complex* out) { std::fill_n(out, n, Complex{}); };
+   auto eigen = LinearAlgebra::DiagonalizeARPACK(zero, n, 1,
+      LinearAlgebra::WhichEigenvalues::LargestReal, x.data(), 1E-13, &v, 32, false, 0, 2);
+   require(v.empty() && eigen.size() == 0, "Breakdown produced a spurious gauge vector");
+
+   // Eight independent product branches. A compatible diagonal boundary
+   // must survive even on a cut large enough to use the mixed eigensolver.
+   SymmetryList sym("Null:Null");
+   QuantumNumber q(sym);
+   constexpr int m = 8;
+   VectorBasis bond(sym);
+   bond.push_back(q, m);
+   BasisList local(sym);
+   for (int i = 0; i < m; ++i)
+      local.push_back(q);
+   StateComponent site(local, bond, bond);
+   auto D = RealDiagonalOperator::make_identity(bond);
+   for (int i = 0; i < m; ++i)
+   {
+      site[i](0,0) = Block(m, m, 0.);
+      site[i](0,0)(i,i) = 1.;
+      D(0,0)(i,i) = std::sqrt(2.*(i+1) / (m*(m+1)));
+   }
+   LinearWavefunction psi(sym);
+   psi.push_back(site);
+   MixedCanonicalOptions opts;
+   opts.RightBoundary = D;
+   auto pair = mixed_canonicalize(psi, q, opts);
+   require(pair.Converged && pair.GaugeSolves == 0, "Compatible degenerate cut was re-solved");
+   for (int i = 0; i < m; ++i)
+      require(std::abs(norm_frob(pair.Left[0][i] * pair.Left.lambda_r()) - D(0,0)(i,i)) < 1E-13,
+              "Lost a degenerate branch weight");
+
+   // The proposed split now lives entirely in a losing sector. It has
+   // zero closure defect, but disagrees with the other side's growth.
+   for (int i = 1; i < m; ++i)
+      site[i] *= 0.8;
+   psi.set_front(site);
+   opts = {};
+   opts.MaxGaugeUpdates = 0;
+   auto fallback = mixed_canonicalize(psi, q, opts);
+   require(fallback.Converged && fallback.GaugeSolves == 0 &&
+           std::abs(trace(fallback.Left[0][0]) - 1.) < 1E-12,
+           "Sweep fallback selected the sevenfold weaker branch");
+   MatrixOperator stale(bond, bond);
+   stale(0,0) = Block(m, m, 0.);
+   stale(0,0)(1,1) = 1.;
+   for (bool left : {false, true})
+   {
+      opts = {};
+      (left ? opts.LeftSplit : opts.RightSplit) = stale;
+      auto result = mixed_canonicalize(psi, q, opts);
+      require(result.Converged && result.Left.Basis1().dim(0) == 1 &&
+              std::abs(trace(result.Left[0][0]) - 1.) < 1E-12,
+              "A fixed but subdominant split hid the leading sector");
+   }
+}
+
 void test_support()
 {
    // The second block dies away in the thermodynamic limit. Isometries
@@ -351,6 +418,12 @@ void test_rejection()
    opts = {};
    opts.RankTolerance = 1.;
    reject([&] { mixed_canonicalize(psi, q, opts); });
+   opts = {};
+   opts.MaxGaugeUpdates = -1;
+   reject([&] { mixed_canonicalize(psi, q, opts); });
+   opts = {};
+   opts.LeftSplit = opts.RightSplit = MatrixOperator::make_identity(psi.Basis1());
+   reject([&] { mixed_canonicalize(psi, q, opts); });
 }
 
 void test_excessive_cutoff()
@@ -398,6 +471,7 @@ int main()
       test_dense_cell();
       test_scaled_cell();
       test_right_boundary();
+      test_gauge_fallback();
       test_support();
       test_sweep_limit();
       test_excessive_cutoff();

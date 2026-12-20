@@ -43,9 +43,10 @@ auto const& right = pair.Right;
 ## Choosing an algorithm in mp-iapply
 
 * The default, also selected by `--mixed-canonical`, uses singular values of
-  the mixed centre. This can take many sweeps for a small transfer gap.
-  Use `--max-sweeps N` to set the trial budget per direction and for the
-  mixed iteration. The default is 512.
+  the mixed centre. On larger cuts it uses mixed transfer eigensolves to
+  accelerate the gauge sweeps. Use `--max-sweeps N` to set the trial budget
+  per direction and for the final centre iteration. The default is 512.
+  The verbose report counts the eigensolver's transfer applications separately.
 * `--legacy-canonical` uses the density-matrix algorithm explicitly.
   It can be faster. Computing $\lambda$ from a density eigenvalue
   $\lambda^2$ limits the accuracy of small amplitudes.
@@ -132,6 +133,50 @@ In exact arithmetic the right side telescopes to zero over a closed cell.
 In floating point, a cell closure error of order $\delta$ could still hide a
 local error of order $\sqrt{\delta}$. The implementation evaluates each
 difference on the left directly.
+
+## Accelerating the gauge sweeps
+
+The transfer equation for the centre assumes that both sets of isometries
+are known. To obtain them, we can also solve a mixed transfer problem
+**during** the gauge iteration. This time only one leg is isometric.
+
+For example, hold the trial row isometries $B$ fixed and keep the original
+tensors $M$ on the other leg. For a cell with zero shift the right gauge
+equation is
+
+$$
+\sum_s M^s Y B^{s\dagger} = \lambda Y.
+$$
+
+Here $s$ labels the physical indices of the whole cell. At closure,
+$M^s Y = \lambda Y B^s$, so the row isometry gives the equation above.
+The opposite direction uses $\sum_s A^{s\dagger} X M^s$ with trial column
+isometries $A$. In practice the solver contracts one site at a time,
+rescales at each site, and shifts the result back to the starting cut.
+
+Take the positive factor of the eigenmatrix by SVD and sweep the original
+tensors again. This refreshes the isometries and measures the actual
+closure error. A small residual for the frozen problem alone is insufficient.
+The closure error can increase temporarily, so the routine keeps the best
+checked factor while allowing further updates. If the eigensolver fails
+or uses its budget, ordinary gauge refinement continues.
+
+* A cold start uses up to four preliminary QR/LQ sweeps. The eigensolver
+  is skipped when the factor already closes, the packed scalar sector has
+  fewer than 32 entries or fewer than 16 trial sweeps remain.
+* A caller with a boundary split $Z=U\Sigma V^\dagger$ can supply one
+  of `RightSplit` for $A_p Z$ or `LeftSplit` for $Z B_1$. The respective
+  guesses are $U\Sigma U^\dagger$ on the right cut and
+  $V\Sigma V^\dagger$ on the left. Supply a scalar split in the native
+  basis of the cut. Leave `RightBoundary` unset when supplying a split.
+* `MaxGaugeUpdates` defaults to 24 frozen solves per direction. Set it
+  to zero for ordinary factor sweeps. `History=0` disables both the
+  eigensolves and the sweep extrapolation.
+
+A split confined to a weaker invariant sector can have zero closure error.
+When both gauges close but their growth rates differ, the accelerated
+routine keeps the stronger gauge and retries the other direction from
+scratch within its remaining budget.
 
 ## Obtaining both isometries from the input
 
@@ -240,6 +285,9 @@ $B\gets B+EB/2$. Accept a correction only when its Schmidt-weighted norm
 is within tolerance. Recompute the Gram and centre residuals on the final
 tensors.
 
+`GaugeSolves` and `GaugeMatvecs` count the frozen solves and their cell
+transfer applications across both directions. `MixedIterations` counts
+only the subsequent centre iteration.
 `GaugeResidual` is the larger boundary factor mismatch and `MixedResidual`
 combines all local defects and the shifted closure in quadrature.
 `MaxDiscardedNorm` and `MaxSupportError` track support reduction.

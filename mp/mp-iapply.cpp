@@ -180,6 +180,8 @@ int main(int argc, char** argv)
          if (Verbose > 0 && !Result.StoredInput)
             std::cout << "Mixed canonicalization used up to " << Result.Sweeps
                       << " sweeps per direction, mixed transfer iterations " << Result.MixedIterations << '\n'
+                      << "Gauge eigensolves " << Result.GaugeSolves
+                      << ", transfer applications " << Result.GaugeMatvecs << '\n'
                       << "Gauge residual " << Result.GaugeResidual
                       << ", mixed residual " << Result.MixedResidual << '\n'
                       << "Max isometry error " << Result.MaxIsometryError

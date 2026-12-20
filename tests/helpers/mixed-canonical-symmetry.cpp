@@ -30,7 +30,7 @@ void require(bool condition, char const* message)
       throw std::runtime_error(message);
 }
 
-// Each test has one reduced Schmidt value per charge. Compare by charge
+// For one reduced Schmidt value per charge, compare by charge
 // so the test is independent of the sector ordering chosen by the SVD.
 void spectrum(RealDiagonalOperator const& C,
               std::initializer_list<std::pair<QuantumNumber, double>> expected)
@@ -131,6 +131,66 @@ void shifted_dimer(double tiny)
       spectrum(M.lambda_r(), {{minus, 0.8}, {zero, 0.6}, {one, tiny}});
 }
 
+// A one-site charge shift with a slow transfer mode and a nontrivial
+// multiplicity at both ends. P_ij = (1-gap) delta_ij + gap c_i^2 is
+// column stochastic with stationary weights c_i^2. Conjugating its Kraus
+// matrices by diag(d) changes both gauges but leaves the spectrum c.
+void shifted_markov()
+{
+   constexpr int m = 8;
+   constexpr double gap = 0.02;
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   VectorBasis left(sym), right(sym);
+   left.push_back(one, m);
+   right.push_back(zero, m);
+   BasisList local(sym);
+   for (int k = 0; k < m*m; ++k)
+      local.push_back(one);
+   auto c = [](int i) { return std::sqrt(2. * (m-i) / (m*(m+1))); };
+   auto run = [&](auto d, MixedCanonicalOptions const& options)
+   {
+      StateComponent M(local, left, right);
+      for (int i = 0; i < m; ++i)
+         for (int j = 0; j < m; ++j)
+         {
+            double p = gap*c(i)*c(i) + (i == j ? 1.-gap : 0.);
+            Block block(m, m, 0.);
+            block(i,j) = std::sqrt(p) * d(j) / d(i);
+            M[m*i+j](0,0) = block;
+         }
+      LinearWavefunction psi(sym);
+      psi.push_back(M);
+      auto result = mixed_canonicalize(psi, one, options);
+      require(result.Converged && !result.StoredInput, "Shifted Markov cell did not converge");
+      require(result.Left.Basis1() == left && result.Left.Basis2() == right &&
+              result.Left.qshift() == one, "Changed shifted Markov support");
+      auto const L = result.Left.lambda_l();
+      auto const R = result.Right.lambda_r();
+      for (int i = 0; i < m; ++i)
+         require(std::abs(L(0,0)(i,i)-c(i)) < Tol && std::abs(R(0,0)(i,i)-c(i)) < Tol,
+                 "Wrong shifted Markov Schmidt weights");
+      return result;
+   };
+
+   auto cold = run([](int i) { return 1. + 0.25*i; }, {});
+   require(cold.GaugeSolves > 0 && cold.GaugeMatvecs > 0, "Cold gauge eigensolve was skipped");
+
+   // d=1 gives column isometries and d=c gives row isometries. A cyclic
+   // permutation on the opposite leg distinguishes the two polar factors.
+   Block Z(m, m, 0.);
+   for (int i = 0; i < m; ++i)
+      Z(i,(i+1)%m) = Complex(0., c(i));
+   MixedCanonicalOptions forward, backward;
+   forward.RightSplit.emplace(right, right);
+   (*forward.RightSplit)(0,0) = Z;
+   backward.LeftSplit.emplace(left, left);
+   (*backward.LeftSplit)(0,0) = herm(Z);
+   auto a = run([](int) { return 1.; }, forward);
+   auto b = run(c, backward);
+   require(a.GaugeSolves == 0 && b.GaugeSolves == 0, "Exact shifted split required a gauge eigensolve");
+}
+
 // Both orientations have rectangular blocks, repeated charges and an
 // allowed but missing block. Compare the trial factors through their
 // Gram matrices, independently of the isometry or singular-vector gauge.
@@ -202,5 +262,6 @@ void test_mixed_symmetry()
    test_trial_factors();
    shifted_dimer(0.);
    shifted_dimer(1e-12);
+   shifted_markov();
    spin_examples();
 }
