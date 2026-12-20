@@ -61,7 +61,8 @@ static void CheckInitialEnvironments(double Amplitude, bool Limited)
       bool Failed = false;
       try
       {
-         SolveMPO_Left(E, Cell, Q, Ham*Ham, I, Rho, false, 2, Tol);
+         SolveMPO_Left(E, Cell, Q, Ham*Ham, I, Rho, false, 2, Tol,
+                       DefaultEigenUnityEpsilon, 0, TriangularSolve::ResidualPolicy::WarnOnRoundoff);
       }
       catch (std::runtime_error const& e)
       {

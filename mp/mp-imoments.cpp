@@ -298,7 +298,7 @@ int main(int argc, char** argv)
           "force setting the degree of the MPO")
          ("quiet,q", prog_opt::bool_switch(&Quiet), "don't show column headings")
          ("tol", prog_opt::value(&Tol),
-          FormatDefault("Relative residual tolerance for linear solves", Tol).c_str())
+          FormatDefault("Relative residual target for linear solves (allow roundoff up to 1e-12 unless --tol is explicit)", Tol).c_str())
          ("unityepsilon", prog_opt::value(&UnityEpsilon),
           FormatDefault("Epsilon value for testing eigenvalues near unity", UnityEpsilon).c_str())
          ("verbose,v", prog_opt_ext::accum_value(&Verbose),
@@ -335,6 +335,8 @@ int main(int argc, char** argv)
 
       if (!std::isfinite(Tol) || Tol < 0)
          throw std::invalid_argument("--tol must be finite and nonnegative.");
+      auto const Policy = vm.count("tol") ? TriangularSolve::ResidualPolicy::Strict
+                                          : TriangularSolve::ResidualPolicy::WarnOnRoundoff;
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -441,7 +443,7 @@ int main(int argc, char** argv)
       // is only needed to display the full first-power solution.
       std::vector<KMatrixPolyType> E;
       SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, ShouldShowAllComponents,
-                    Degree, Tol, UnityEpsilon, Verbose);
+                    Degree, Tol, UnityEpsilon, Verbose, Policy);
       Moments.push_back(ExtractOverlap(E.back()[1.0], Rho));
       if (ShouldShowAllComponents)
       {
@@ -468,7 +470,7 @@ int main(int argc, char** argv)
          E.clear();
          Op = OriginalOp * Op;
          SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, false, Degree*(p+1),
-                       Tol, UnityEpsilon, Verbose);
+                       Tol, UnityEpsilon, Verbose, Policy);
          Moments.push_back(ExtractOverlap(E.back()[1.0], Rho));
          // Force the degree of the MPO
          if (Degree != 0)

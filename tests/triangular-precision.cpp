@@ -7,6 +7,7 @@
 #include <complex>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 void CheckTriangularPrecision()
 {
@@ -116,4 +117,57 @@ void CheckTriangularPrecision()
    auto r = TriangularSolve::ExtendedResidual(Cell, Q, true, Rho, I, b, Env[1], 1);
    if (!(norm_frob(r) <= Tol * norm_frob(b)))
       throw std::runtime_error("Cancellation masked an inaccurate projected solution");
+
+   // T(S) = (1-2^-12) S and T(U) = 0 for S = X+Z, U = X-Z.
+   // b = 0.75 S + 2^-44 U requires x = 3072 S + 2^-44 U. The U
+   // component lies between representable values at this scale, so
+   // even a perfect wide solve misses 1e-14 once x is stored in FP64.
+   A[0] = 0.5 * (X + Z);
+   A[1] = (1.0/128) * (X - Z);
+   A[2] = (64.0/128) * I;
+   A[3] = (63.0/128) * I;
+   A[4] = (11.0/128) * I;
+   A[5] = (2.0/128) * I;
+   Cell.set_front(A);
+   SimpleOperator Field(Site, Site);
+   Field(0,2) = Field(2,0) = 1.5;
+   Field(1,2) = Field(2,1) = 0x1p-37;
+   using TriangularSolve::ResidualPolicy;
+   auto SolveMoment = [&](ResidualPolicy Policy) {
+      W(0,1) = Field;
+      BasicTriangularMPO FloorHam(W);
+      E.clear();
+      try
+      {
+         SolveMPO_Left(E, Cell, Q, FloorHam*FloorHam, I, Rho, false, 2, Tol,
+                       DefaultEigenUnityEpsilon, 0, Policy);
+      }
+      catch (std::runtime_error const& e)
+      {
+         if (std::string(e.what()).find("Projected triangular MPO solve did not converge") == std::string::npos)
+            throw;
+         return false;
+      }
+      return true;
+   };
+   if (SolveMoment(ResidualPolicy::Strict))
+      throw std::runtime_error("Strict solve accepted an unrepresentable solution");
+   if (!SolveMoment(ResidualPolicy::WarnOnRoundoff))
+      throw std::runtime_error("Rejected a measurement at the storage precision limit");
+   Moment = ExtractOverlap(E.back()[1.0], Rho);
+   // On-site contribution 1.5^2 * 0.75, plus 2 <b,x> = 4 * 0.75 * 3072.
+   if (!(std::abs(Moment[1] - 9217.6875) < 1e-9))
+      throw std::runtime_error("Inaccurate second moment at the storage precision limit");
+
+   // Increase the amplification to 2^16. Now x = 49152 S + 2^-40 U,
+   // with a residual floor of 1.21e-12. The absolute ceiling must win
+   // even though this is well inside the estimated roundoff allowance.
+   A[1] = (1.0/512) * (X - Z);
+   A[3] = (255.0/512) * I;
+   A[4] = (22.0/512) * I;
+   A[5] = (5.0/512) * I;
+   Cell.set_front(A);
+   Field(1,2) = Field(2,1) = 0x1p-31;
+   if (SolveMoment(ResidualPolicy::WarnOnRoundoff))
+      throw std::runtime_error("Accepted a residual above the measurement ceiling");
 }

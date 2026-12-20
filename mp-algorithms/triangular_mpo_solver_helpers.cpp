@@ -24,7 +24,7 @@
 
 void
 CheckTriangularSolve(int Status, int Iter, double Achieved, double Target,
-                     int Verbose, bool Projected, bool AllowIncomplete)
+                     int Verbose, bool Projected, bool AllowIncomplete, double RoundoffLimit)
 {
    if (Status == 0 && Verbose <= 0)
       return;
@@ -35,10 +35,14 @@ CheckTriangularSolve(int Status, int Iter, double Achieved, double Target,
       Message << " did not converge";
    Message << " after " << Iter << " iterations, relative residual " << Achieved
            << ", target " << Target;
-   // Only the constant terminal Hamiltonian environment can be approximate.
-   // Later coefficients can depend on any intermediate solve.
-   if (Status != 0 && (!AllowIncomplete || !std::isfinite(Achieved)))
-      throw std::runtime_error(Message.str());
+   if (Status != 0)
+   {
+      if (RoundoffLimit > 0 && Achieved <= RoundoffLimit)
+         Message << ". Using the measured result within the estimated roundoff allowance "
+                 << RoundoffLimit << " (set --tol for a strict target)";
+      else if (!AllowIncomplete || !std::isfinite(Achieved))
+         throw std::runtime_error(Message.str());
+   }
    std::cerr << (Status != 0 ? "Warning: " : "") << Message.str() << '\n';
 }
 
@@ -200,7 +204,7 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
                            double TCond,
                            bool HasEigenvalue1,
                            double Tol,
-                           int Verbose, bool AllowIncomplete)
+                           int Verbose, bool AllowIncomplete, TriangularSolve::ResidualPolicy Policy)
 {
    // Identity and Rho are only used if HasEigenvalue1 is true
    // Components perpendicular to the identity satisfy equation (24)
@@ -254,7 +258,7 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
 
             LinearSolveOrtho(E[m], Rho, Identity, OneMinusTransferLeft_Ortho(Psi1, QShift, K*Diag, Psi2,
                              Identity, Rho, HasEigenvalue1),
-                             TCond, Rhs, Tol, Verbose, AllowIncomplete && m == 0);
+                             TCond, Rhs, Tol, Verbose, AllowIncomplete && m == 0, Policy);
 
             // GMRES has already projected the returned iterate.
             auto const z = inner_prod(E[m], Rho);
@@ -294,7 +298,7 @@ DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
                             double TCond,
                             bool HasEigenvalue1,
                             double Tol,
-                            int Verbose)
+                            int Verbose, TriangularSolve::ResidualPolicy Policy)
 {
    // Identity and Rho are only used if HasEigenvalue1 is true
    // Components perpendicular to the identity satisfy equation (24)
@@ -303,7 +307,7 @@ DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
    {
       std::complex<double> K = I->first;  // the momentum (complex phase)
       E[K] = DecomposePerpendicularPartsLeft(I->second, I->first, Diag, Identity, Rho,
-                  Psi1, Psi2, QShift, TCond, HasEigenvalue1, Tol, Verbose);
+                  Psi1, Psi2, QShift, TCond, HasEigenvalue1, Tol, Verbose, false, Policy);
    }
    return E;
 }

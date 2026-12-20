@@ -47,6 +47,14 @@ double const DefaultEigenUnityEpsilon = 1E-12;
 // default tolerance for eigensolver and linear solver.  This is also a bit small in some cases.
 double const DefaultTol = 1E-14;
 
+namespace TriangularSolve
+{
+   // Measurements can opt into a bounded warning when storing a projected
+   // identity-channel solution in double precision limits its accuracy.
+   enum class ResidualPolicy { Strict, WarnOnRoundoff };
+   constexpr double MeasurementResidualLimit = 1E-12;
+}
+
 // Legacy scale for the excitation-ansatz equations. For ordinary
 // expectation values and Hamiltonian environments we use 1.0. The
 // cross expectation solver gets an explicit estimate from its caller.
@@ -89,7 +97,8 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               BasicTriangularMPO const& Op, MatrixOperator const& Identity,
               MatrixOperator const& Rho, double TCond,
               bool NeedFinalMatrix, int Degree = 0, double Tol = DefaultTol,
-              double EigenUnityEpsilon = DefaultEigenUnityEpsilon, int Verbose = 0);
+              double EigenUnityEpsilon = DefaultEigenUnityEpsilon, int Verbose = 0,
+              TriangularSolve::ResidualPolicy Policy = TriangularSolve::ResidualPolicy::Strict);
 
 // Source-relative tolerance (TCond = 1).
 void
@@ -98,7 +107,8 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               BasicTriangularMPO const& Op, MatrixOperator const& Identity,
               MatrixOperator const& Rho,
               bool NeedFinalMatrix, int Degree = 0, double Tol = DefaultTol,
-              double EigenUnityEpsilon = DefaultEigenUnityEpsilon, int Verbose = 0);
+              double EigenUnityEpsilon = DefaultEigenUnityEpsilon, int Verbose = 0,
+              TriangularSolve::ResidualPolicy Policy = TriangularSolve::ResidualPolicy::Strict);
 
 // Solve the cross expectation value <psi1|Op|psi2> / <psi1|psi2>.
 // LeftIdentity and RightIdentity are a left/right eigenpair of the mixed transfer matrix,

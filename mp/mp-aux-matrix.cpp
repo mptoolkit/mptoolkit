@@ -229,7 +229,7 @@ int main(int argc, char** argv)
          ("radians", prog_opt::bool_switch(&Radians),
           "print the argument in radians instead of degrees [implies --polar]")
          ("tol", prog_opt::value(&Tol),
-          FormatDefault("Tolerance for Arnoldi and relative residual tolerance for triangular solves", Tol).c_str())
+          FormatDefault("Arnoldi tolerance and triangular residual target (allow solve roundoff up to 1e-12 unless --tol is explicit)", Tol).c_str())
          ("epsilon,e", prog_opt::value(&Epsilon), FormatDefault("ignore matrix elements smaller than this epsilon", Epsilon).c_str())
          ("unityepsilon", prog_opt::value(&UnityEpsilon),
           FormatDefault("Epsilon value for testing eigenvalues near unity", UnityEpsilon).c_str())
@@ -263,6 +263,8 @@ int main(int argc, char** argv)
 
       if (!std::isfinite(Tol) || Tol < 0)
          throw std::invalid_argument("--tol must be finite and nonnegative.");
+      auto const Policy = vm.count("tol") ? TriangularSolve::ResidualPolicy::Strict
+                                          : TriangularSolve::ResidualPolicy::WarnOnRoundoff;
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -575,7 +577,7 @@ int main(int argc, char** argv)
          Op = repeat(Op, Psi1.size() / Op.size());
 
          std::vector<KMatrixPolyType> E;
-         SolveMPO_Left(E, Psi1, InfPsi.qshift(), Op, Identity, Rho, true, 0, Tol, UnityEpsilon, Verbose);
+         SolveMPO_Left(E, Psi1, InfPsi.qshift(), Op, Identity, Rho, true, 0, Tol, UnityEpsilon, Verbose, Policy);
 
          if (!vm.count("component"))
             Component = E.size()-1;
