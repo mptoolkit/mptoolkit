@@ -54,6 +54,20 @@ tests:
     expect:
       - info_log_amplitude: {state: reordered, approx: 0.375, abs: 1e-12}
 
+  constructing_a_singlet_on_either_cut_gives_normalized_left_isometries:
+    steps:
+      - run: spinchain-su2 -o su2
+        outputs: {su2: su2}
+      - run: mp-construct -l su2 -o singlet "(0)0.5(0.5)0.5(0)"
+        outputs: {singlet: singlet}
+      - run: mp-construct -l su2 -o shifted "(0.5)0.5(0)0.5(0.5)"
+        outputs: {shifted: shifted}
+    expect:
+      - check_ortho_left_abs: {state: singlet, approx: 0.0, abs: 1e-12}
+      - check_ortho_left_abs: {state: shifted, approx: 0.0, abs: 1e-12}
+      - imoments_real: {state: singlet, operator: "su2:H_J1", approx: -0.75, abs: 1e-12}
+      - imoments_real: {state: shifted, operator: "su2:H_J1", approx: -0.75, abs: 1e-12}
+
   projecting_a_right_canonical_singlet_preserves_amplitude:
     steps:
       - run: spinchain-su2 -o su2
