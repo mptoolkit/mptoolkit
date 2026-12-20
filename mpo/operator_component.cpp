@@ -808,11 +808,9 @@ OperatorComponent exchange(OperatorComponent const& A)
    return Result;
 }
 
-SimpleOperator TruncateBasis1(OperatorComponent& A)
+SimpleOperator TruncateBasis1(OperatorComponent& A, std::vector<bool> const& Protected)
 {
-   // We want to work from the last row to the first, so that we preserve the last row exactly.
-   // We don't have to worry about accidentally eliminating the first row of a triangular MPO,
-   // since if it is triangular then the last column cannot be parallel to anything else
+   PRECONDITION(Protected.empty() || Protected.size() == A.size1());
 
    // iterate through the rows of A and remove any that are parallel with a previous.
    // We cannot safely remove rows that are merely linearly dependent on the previous
@@ -845,6 +843,12 @@ SimpleOperator TruncateBasis1(OperatorComponent& A)
    std::set<int> KeepStates; // the states that we are going to keep
    for (int i = Size-1; i >= 0; --i)
    {
+      if (!Protected.empty() && Protected[i])
+      {
+         NewRows[i] = std::make_pair(i, 1.0);
+         KeepStates.insert(i);
+         continue;
+      }
       double imat = Overlaps(i,i).real();
       // if the row is numerically zero, we can eliminate it completely.
       if (imat <= Scale * RemoveRowEpsilon)
@@ -856,6 +860,9 @@ SimpleOperator TruncateBasis1(OperatorComponent& A)
       // loop to find out if row i is parallel to row j
       for (int j = A.Basis1().size()-1; j > i; --j)
       {
+         if (!Protected.empty() && Protected[j])
+            continue;
+
          // can only have non-zero determinant if the quantum numbers match
          if (A.Basis1()[i] != A.Basis1()[j])
             continue;
@@ -929,12 +936,9 @@ SimpleOperator TruncateBasis1(OperatorComponent& A)
    return Reg;
 }
 
-SimpleOperator TruncateBasis2(OperatorComponent& A)
+SimpleOperator TruncateBasis2(OperatorComponent& A, std::vector<bool> const& Protected)
 {
-   // We want to work from the first column to last, so that we preserve the first column exactly.
-   // For a BasicTriangularMPO the first column will contain the identity.
-   // We don't have to worry about accidentally eliminating the last column of a triangular MPO,
-   // since if it is triangular then the last column cannot be parallel to anything else.
+   PRECONDITION(Protected.empty() || Protected.size() == A.size2());
 
    // if the operator is trivially zero, then return early
    if (A.Basis2().size() == 0)
@@ -960,6 +964,11 @@ SimpleOperator TruncateBasis2(OperatorComponent& A)
    for (int i = 0; i < int(A.Basis2().size()); ++i)
    {
       NewCols.push_back(std::make_pair(i, 1.0));
+      if (!Protected.empty() && Protected[i])
+      {
+         KeepStates.insert(i);
+         continue;
+      }
       double imat = Overlaps(i,i).real();
       // if the row is zero, we can eliminate it completely
       if (imat <= Scale * RemoveRowEpsilon)
@@ -971,6 +980,9 @@ SimpleOperator TruncateBasis2(OperatorComponent& A)
       // loop to find out if row i is parallel to some previous column j
       for (int j = 0; j < i; ++j)
       {
+         if (!Protected.empty() && Protected[j])
+            continue;
+
          // can only have non-zero determinant if the quantum numbers match
          if (A.Basis2()[i] != A.Basis2()[j])
             continue;
