@@ -70,6 +70,21 @@ int main()
       flip(1,0) = flip(0,1) = 1.;
       check("Orthogonal update",flip,basis,1.,1.,1e-14);
 
+      // A single shift-invert step on a swap matrix gives a zero
+      // correction. The local solver must still return a normalized state.
+      OperatorComponent h(site,aux,aux);
+      flip(0,0) = flip(1,1) = 0.;
+      h(0,0) = flip;
+      LocalEigensolver solver(LocalEigensolver::Solver::ShiftInvert);
+      solver.EvolveDelta = 0.;
+      solver.MinTol = 1e-14;
+      solver.MaxIter = 1;
+      solver.SetInitialFidelity(1,1.);
+      StateComponent guess = 2. * basis;
+      auto energy = solver.Solve(guess,env,h,env);
+      if (!(norm_frob(guess-basis) < 1e-14 && std::abs(energy) < 1e-14 && solver.LastTol() < 0))
+         throw std::runtime_error("Invalid state after shift-invert stagnation");
+
       randutil::seed(41);
       check("Zero guess",excited,StateComponent(site,bond,bond),0.,1.,1e-14);
    }

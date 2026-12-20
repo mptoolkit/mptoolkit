@@ -34,6 +34,8 @@
 #include "mp-algorithms/triangular_mpo_solver.h"
 #include "common/prog_opt_accum.h"
 #include "common/openmp.h"
+#include <cmath>
+#include <stdexcept>
 
 namespace prog_opt = boost::program_options;
 
@@ -262,7 +264,7 @@ int main(int argc, char** argv)
    bool CalculateMoments = false;
    bool CalculateCumulants = false;
    double UnityEpsilon = DefaultEigenUnityEpsilon;
-   double Tol = 1E-15;
+   double Tol = DefaultTol;
    bool ShouldShowAllComponents = false;
 
    try
@@ -296,7 +298,7 @@ int main(int argc, char** argv)
           "force setting the degree of the MPO")
          ("quiet,q", prog_opt::bool_switch(&Quiet), "don't show column headings")
          ("tol", prog_opt::value(&Tol),
-          FormatDefault("Linear solver convergence tolerance", Tol).c_str())
+          FormatDefault("Relative residual target for linear solves (allow roundoff up to 1e-12 unless --tol is explicit)", Tol).c_str())
          ("unityepsilon", prog_opt::value(&UnityEpsilon),
           FormatDefault("Epsilon value for testing eigenvalues near unity", UnityEpsilon).c_str())
          ("verbose,v", prog_opt_ext::accum_value(&Verbose),
@@ -330,6 +332,11 @@ int main(int argc, char** argv)
          std::cerr << desc << '\n';
          return 1;
       }
+
+      if (!std::isfinite(Tol) || Tol < 0)
+         throw std::invalid_argument("--tol must be finite and nonnegative.");
+      auto const Policy = vm.count("tol") ? TriangularSolve::ResidualPolicy::Strict
+                                          : TriangularSolve::ResidualPolicy::WarnOnRoundoff;
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -432,9 +439,11 @@ int main(int argc, char** argv)
 
       std::vector<Polynomial<std::complex<double> > > Moments;
 
-      // first power
+      // Powers are solved independently. The final perpendicular part
+      // is only needed to display the full first-power solution.
       std::vector<KMatrixPolyType> E;
-      SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, Power > 1, Degree, Tol, UnityEpsilon, Verbose);
+      SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, ShouldShowAllComponents,
+                    Degree, Tol, UnityEpsilon, Verbose, Policy);
       Moments.push_back(ExtractOverlap(E.back()[1.0], Rho));
       if (ShouldShowAllComponents)
       {
@@ -458,21 +467,10 @@ int main(int argc, char** argv)
       // loop over the powers of the operator
       for (int p = 1; p < Power; ++p)
       {
-         // construct the operator to the given power
-         // The way we have defined prod() for MPO's, is A*B is
-         // [A_00 B   A_01 B ... ]
-         // [A_10 B   A_11 B ... ]
-         // [ ..       ..        ]
-         // That is, in order to re-use the E matrices for a higher power, we need
-         // to multiply the new operator on the left, where the identity in the top right corner (A_00)
-         // will correspond to the already calculated terms.
-
-         // 2016-08-15: Due to a misunderstanding/bug this reuse doesnt work.
-         E = std::vector<KMatrixPolyType>();
-
+         E.clear();
          Op = OriginalOp * Op;
-         SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, p < Power-1, Degree*(p+1),
-                       Tol, UnityEpsilon, Verbose);
+         SolveMPO_Left(E, Phi, Psi.qshift(), Op, Identity, Rho, false, Degree*(p+1),
+                       Tol, UnityEpsilon, Verbose, Policy);
          Moments.push_back(ExtractOverlap(E.back()[1.0], Rho));
          // Force the degree of the MPO
          if (Degree != 0)

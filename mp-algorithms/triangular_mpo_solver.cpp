@@ -30,9 +30,10 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               MatrixOperator const& LeftIdentity,
               MatrixOperator const& RightIdentity, bool NeedFinalMatrix,
               int Degree, double Tol,
-              double UnityEpsilon, int Verbose)
+              double UnityEpsilon, int Verbose, TriangularSolve::ResidualPolicy Policy)
 {
-   SolveMPO_Left(EMatK, Psi, QShift, Op, LeftIdentity, RightIdentity, DefaultTCond, NeedFinalMatrix, Degree, Tol, UnityEpsilon, Verbose);
+   SolveMPO_Left(EMatK, Psi, QShift, Op, LeftIdentity, RightIdentity, 1.0,
+                 NeedFinalMatrix, Degree, Tol, UnityEpsilon, Verbose, Policy);
 }
 
 void
@@ -43,7 +44,7 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
               MatrixOperator const& LeftIdentity,
               MatrixOperator const& RightIdentity, double TCond, bool NeedFinalMatrix,
               int Degree, double Tol,
-              double UnityEpsilon, int Verbose)
+              double UnityEpsilon, int Verbose, TriangularSolve::ResidualPolicy Policy)
 {
    CHECK_EQUAL(RightIdentity.Basis1(), Psi.Basis1());
    CHECK_EQUAL(RightIdentity.Basis2(), Psi.Basis1());
@@ -272,7 +273,7 @@ SolveMPO_Left(std::vector<KMatrixPolyType>& EMatK,
             if (Verbose > 0)
                std::cerr << "Decomposing parts perpendicular to the unit matrix\n";
             E = DecomposePerpendicularPartsLeft(C, Diag, UnitMatrixLeft, UnitMatrixRight,
-                                            Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose);
+                                               Psi, Psi, QShift, TCond, HasEigenvalue1, Tol, Verbose, Policy);
          }
          else if (Verbose > 0)
          {

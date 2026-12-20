@@ -24,12 +24,18 @@
 #include "wavefunction/operator_actions.h"
 #include "mp-algorithms/arnoldi.h"
 #include "mp-algorithms/gmres.h"
+#include "mp-algorithms/triangular_mpo_residual.h"
+#include "mp-algorithms/triangular_mpo_solver.h"
 #include "common/environment.h"
 #include "tensor/tensor_eigen.h"
 #include "wavefunction/momentum_operations.h"
+#include <type_traits>
 
 // Binomial coefficient
 long Binomial(int n, int k);
+
+void CheckTriangularSolve(int Status, int Iter, double Achieved, double Target,
+                          int Verbose, bool Projected, bool AllowIncomplete, double RoundoffLimit = 0);
 
 template <typename Func>
 MatrixOperator
@@ -44,39 +50,117 @@ template <typename Func>
 void
 LinearSolve(MatrixOperator& x, Func F, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0)
 {
-   int MaxIter = getenv_or_default("MP_GMRES_MAXITER", 10000);
-   int m = 30;     // krylov subspace size
-   int iter = 0;   // total number of iterations performed
+   int Iter = getenv_or_default("MP_GMRES_MAXITER", 10000);
+   double Achieved = Tol;
+   int const Ret = GmResRefine(x, F, Rhs, 30, Iter, Achieved, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
+   CheckTriangularSolve(Ret, Iter, Achieved, Tol, Verbose, false, false);
+}
 
-   double normb = norm_frob(Rhs);
+// Re-evaluate the stored iterate before spending any more Arnoldi steps.
+// Keep the source, iterates and correction solves in double precision.
+template <typename Func>
+void
+RefineIdentityTransfer(MatrixOperator& x, MatrixOperator const& Weight, MatrixOperator const& Unit,
+                       Func const& F, MatrixOperator const& b, int MaxIter, double Tol, int Verbose,
+                       int& Iter, double& Achieved, TriangularSolve::WideScalar Factor)
+{
+   constexpr bool Left = std::is_same_v<Func, OneMinusTransferLeft_Ortho>;
+   auto Defect = [&](MatrixOperator const& y) {
+      return TriangularSolve::ExtendedResidual(F.Psi1_, F.QShift_, Left, Weight, Unit, b, y, Factor);
+   };
+   double const Scale = norm_frob(b);
+   if (!(Scale > 0))
+      return;
+   int const Start = Iter;
+   double const Original = Achieved;
+   auto r = Defect(x);
+   Achieved = norm_frob(r) / Scale;
+   double const First = Achieved;
+   int Accepted = 0;
 
-   int Ret = GmResRefine(x, F, Rhs, m, MaxIter, Tol, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
-
-   if (Ret != 0)
+   // Bound the cost of dense extended-precision contractions. Each extra
+   // cycle uses at most one restart and respects the remaining step budget.
+   while (Accepted < 2 && Iter < MaxIter && std::isfinite(Achieved) && Achieved > Tol)
    {
-      // failed
-      PANIC("Linear solver failed to converge after max_iter iterations")(MaxIter);
+      double const Norm = norm_frob(r);
+      if (!(Norm > 0 && std::isfinite(1.0 / Norm)))
+         break;
+      MatrixOperator rhs = (1.0 / Norm) * r;
+      MatrixOperator delta(x.Basis1(), x.Basis2(), x.TransformsAs());
+      int Steps = std::min(30, MaxIter - Iter);
+      double InnerTol = std::min(0.25, 0.5 * Tol / Achieved);
+      GmResRefineOrtho(delta, Weight, Unit, F, 1., rhs, 30, Steps, InnerTol,
+                       LinearAlgebra::Identity<MatrixOperator>());
+      Iter += Steps;
+      if (Steps == 0 || !std::isfinite(InnerTol))
+         break;
+      MatrixOperator next = x + Norm * delta;
+      next -= inner_prod(Weight, next) * Unit;
+      next -= inner_prod(Weight, next) * Unit;
+      auto defect = Defect(next);
+      double const Relative = norm_frob(defect) / Scale;
+      if (!(Relative < Achieved))
+         break;
+      x = std::move(next);
+      r = std::move(defect);
+      Achieved = Relative;
+      ++Accepted;
    }
+   if (Verbose > 0)
+      std::cerr << "Extended GMRES residual: FP64=" << Original << ", extended=" << First
+                << ", final=" << Achieved << ", corrections=" << Accepted
+                << ", extra iterations=" << Iter - Start << '\n';
 }
 
 template <typename Func>
 void
-LinearSolveOrtho(MatrixOperator& x, MatrixOperator const& OrthoLeft, MatrixOperator const& OrthoRight, Func F, double Fcond, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0)
+LinearSolveOrtho(MatrixOperator& x, MatrixOperator const& OrthoLeft, MatrixOperator const& OrthoRight,
+                 Func F, double Fcond, MatrixOperator const& Rhs, double Tol = 1E-14, int Verbose = 0,
+                 bool AllowIncomplete = false,
+                 TriangularSolve::ResidualPolicy Policy = TriangularSolve::ResidualPolicy::Strict)
 {
-   int MaxIter = getenv_or_default("MP_GMRES_MAXITER", 10000);
-   int m = 30;     // krylov subspace size
-   int iter = 0;   // total number of iterations performed
-
-   double normb = 1.0; // norm_frob(Rhs);      // this could be norm_frob(Rhs) * condition number of F?
-
-
-   int Ret = GmResRefineOrtho(x, OrthoLeft, OrthoRight, F, Fcond, Rhs, m, MaxIter, Tol, LinearAlgebra::Identity<MatrixOperator>(), Verbose);
-
-   if (Ret != 0)
+   int const MaxIter = getenv_or_default("MP_GMRES_MAXITER", 10000);
+   int Iter = MaxIter;
+   double Achieved = Tol;
+   GmResDiagnostics Info;
+   int Ret = GmResRefineOrtho(x, OrthoLeft, OrthoRight, F, Fcond, Rhs, 30, Iter, Achieved,
+                              LinearAlgebra::Identity<MatrixOperator>(), Verbose, &Info);
+   double RoundoffLimit = 0;
+   if constexpr (std::is_same_v<Func, OneMinusTransferLeft_Ortho> ||
+                 std::is_same_v<Func, OneMinusTransferRight_Ortho>)
    {
-      // failed
-      PANIC("Linear solver failed to converge after max_iter iterations")(MaxIter);
+      // Even apparent convergence can be spurious when x and T(x)
+      // nearly cancel. Verify before deciding whether to warn.
+      constexpr bool Wider = std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits;
+      double constexpr Eps = std::numeric_limits<double>::epsilon();
+      if (Fcond == 1 && Iter > 0 && &F.Psi1_ == &F.Psi2_ && F.Orthogonalize_ && is_scalar(x.TransformsAs()) &&
+          ((Info.Stagnated && Iter < MaxIter) ||
+           (Wider && Ret == 0 && 2 * Eps * norm_frob(x) >= Tol * norm_frob(Rhs))))
+      {
+         if (auto Factor = TriangularSolve::IdentityFactor(F.Op_))
+         {
+            if constexpr (Wider)
+            {
+               RefineIdentityTransfer(x, OrthoLeft, OrthoRight, F, Rhs, MaxIter, Tol, Verbose, Iter, Achieved, *Factor);
+               Ret = Achieved <= Tol ? 0 : 1;
+            }
+            // Rounding the stored x perturbs (1-T)x on the scale of eps ||x||.
+            // This is a source-specific estimate, not a bound on forward error.
+            // Never excuse an iteration cap, even during refinement.
+            if (Ret != 0 && Iter < MaxIter && Policy == TriangularSolve::ResidualPolicy::WarnOnRoundoff)
+            {
+               double const Scale = 4 * Eps * norm_frob(x) / norm_frob(Rhs);
+               if (std::isfinite(Scale))
+                  RoundoffLimit = std::min(Scale, TriangularSolve::MeasurementResidualLimit);
+            }
+         }
+      }
    }
+   if (Verbose > 1 && std::isfinite(Info.Smallest) && norm_frob(Rhs) > 0)
+      std::cerr << "GMRES sampled condition=" << Info.SampledCondition()
+                << ", sigma_min=" << Info.Smallest << ", sigma_max=" << Info.Largest
+                << ", ||x||/||b||=" << norm_frob(x) / norm_frob(Rhs) << '\n';
+   CheckTriangularSolve(Ret, Iter, Achieved * Fcond, Tol * Fcond, Verbose, true, AllowIncomplete, RoundoffLimit);
 }
 
 
@@ -136,7 +220,8 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
                                double TCond,
                                bool HasEigenvalue1,
                                double Tol,
-                               int Verbose);
+                               int Verbose, bool AllowIncomplete = false,
+                               TriangularSolve::ResidualPolicy Policy = TriangularSolve::ResidualPolicy::Strict);
 
 KMatrixPolyType
 DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
@@ -149,7 +234,8 @@ DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
                                 double TCond,
                                 bool HasEigenvalue1,
                                 double Tol,
-                                int Verbose);
+                                int Verbose,
+                                TriangularSolve::ResidualPolicy Policy = TriangularSolve::ResidualPolicy::Strict);
 
 // Decompose components perpendicular to the identity, in the right basis.
 // Identity and Rho can be any right/left eigenpair
@@ -164,7 +250,7 @@ DecomposePerpendicularPartsRight(MatrixPolyType const& C, std::complex<double> K
                                  double TCond,
                                  bool HasEigenvalue1,
                                  double Tol,
-                                 int Verbose);
+                                 int Verbose, bool AllowIncomplete = false);
 
 KMatrixPolyType
 DecomposePerpendicularPartsRight(KMatrixPolyType const& C,

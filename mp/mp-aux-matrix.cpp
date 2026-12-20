@@ -37,6 +37,8 @@
 #include "mp-algorithms/triangular_mpo_solver.h"
 #include "linearalgebra/arpack_wrapper.h"
 #include <fstream>
+#include <cmath>
+#include <stdexcept>
 #include "common/formatting.h"
 #include <tuple>
 #include <vector>
@@ -186,7 +188,7 @@ int main(int argc, char** argv)
       std::string PsiStr;
       std::string LatticeFile;
       int Verbose = 0;
-      double Tol = 1e-14;
+      double Tol = DefaultTol;
       std::vector<std::string> ProductOperators;
       std::vector<std::string> TriangularOperators;
       std::vector<std::string> FiniteOperators;
@@ -222,14 +224,12 @@ int main(int argc, char** argv)
          ("restrict", prog_opt::value(&WhichEigenvalues), "Use only this set of eigenvalues of the density matrix [list of indices]")
          ("force", prog_opt::bool_switch(&Force), "Overwrite files if they already exist")
          ("matrixmarket", prog_opt::bool_switch(&MatrixMarket), "Use Matrix Market output format")
-         ("tol", prog_opt::value(&Tol),
-          FormatDefault("Tolerance of the Arnoldi eigensolver", Tol).c_str())
          ("polar", prog_opt::bool_switch(&Polar), "Write the matrix elements in <magnitude> <argument> format")
 
          ("radians", prog_opt::bool_switch(&Radians),
           "print the argument in radians instead of degrees [implies --polar]")
          ("tol", prog_opt::value(&Tol),
-          FormatDefault("Tolerance of the Arnoldi eigensolver", Tol).c_str())
+          FormatDefault("Arnoldi tolerance and triangular residual target (allow solve roundoff up to 1e-12 unless --tol is explicit)", Tol).c_str())
          ("epsilon,e", prog_opt::value(&Epsilon), FormatDefault("ignore matrix elements smaller than this epsilon", Epsilon).c_str())
          ("unityepsilon", prog_opt::value(&UnityEpsilon),
           FormatDefault("Epsilon value for testing eigenvalues near unity", UnityEpsilon).c_str())
@@ -260,6 +260,11 @@ int main(int argc, char** argv)
          std::cerr << desc << '\n';
          return 1;
       }
+
+      if (!std::isfinite(Tol) || Tol < 0)
+         throw std::invalid_argument("--tol must be finite and nonnegative.");
+      auto const Policy = vm.count("tol") ? TriangularSolve::ResidualPolicy::Strict
+                                          : TriangularSolve::ResidualPolicy::WarnOnRoundoff;
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -572,7 +577,7 @@ int main(int argc, char** argv)
          Op = repeat(Op, Psi1.size() / Op.size());
 
          std::vector<KMatrixPolyType> E;
-         SolveMPO_Left(E, Psi1, InfPsi.qshift(), Op, Identity, Rho, true, 0, Tol, UnityEpsilon, Verbose);
+         SolveMPO_Left(E, Psi1, InfPsi.qshift(), Op, Identity, Rho, true, 0, Tol, UnityEpsilon, Verbose, Policy);
 
          if (!vm.count("component"))
             Component = E.size()-1;

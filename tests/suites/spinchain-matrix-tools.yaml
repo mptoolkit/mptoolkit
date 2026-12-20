@@ -37,7 +37,7 @@ fixtures:
 
   aux_matrix_up1:
     from: infinite_up1
-    run: mp-aux-matrix -w psi -l lat --rho rho.mm -p "id.mm=prod_unit(I(0))" --matrixmarket
+    run: mp-aux-matrix -w psi -l lat --tol 1e-13 --rho rho.mm -p "id.mm=prod_unit(I(0))" --matrixmarket
     outputs:
       rho: rho.mm
       identity_matrix: id.mm

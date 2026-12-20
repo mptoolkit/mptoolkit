@@ -19,10 +19,32 @@
 // ENDHEADER
 
 #include "triangular_mpo_solver_helpers.h"
+#include <sstream>
+#include <stdexcept>
 
-// maximum number of iterations used in GMRES.  In some cases of slow convergence
-// it is necessary to increase this.
-int const MaxIter = getenv_or_default("MP_GMRES_MAXITER", 50000);
+void
+CheckTriangularSolve(int Status, int Iter, double Achieved, double Target,
+                     int Verbose, bool Projected, bool AllowIncomplete, double RoundoffLimit)
+{
+   if (Status == 0 && Verbose <= 0)
+      return;
+   std::ostringstream Message;
+   Message.precision(std::cerr.precision());
+   Message << (Projected ? "Projected triangular MPO solve" : "Triangular MPO solve");
+   if (Status != 0)
+      Message << " did not converge";
+   Message << " after " << Iter << " iterations, relative residual " << Achieved
+           << ", target " << Target;
+   if (Status != 0)
+   {
+      if (RoundoffLimit > 0 && Achieved <= RoundoffLimit)
+         Message << ". Using the measured result within the estimated roundoff allowance "
+                 << RoundoffLimit << " (set --tol for a strict target)";
+      else if (!AllowIncomplete || !std::isfinite(Achieved))
+         throw std::runtime_error(Message.str());
+   }
+   std::cerr << (Status != 0 ? "Warning: " : "") << Message.str() << '\n';
+}
 
 // A note on orthogonalizing vectors in non-orthogonal Hilbert spaces.
 // Suppose <l| and |r> are left and right eigenvectors, satisfying <l|r>=1.
@@ -182,7 +204,7 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
                            double TCond,
                            bool HasEigenvalue1,
                            double Tol,
-                           int Verbose)
+                           int Verbose, bool AllowIncomplete, TriangularSolve::ResidualPolicy Policy)
 {
    // Identity and Rho are only used if HasEigenvalue1 is true
    // Components perpendicular to the identity satisfy equation (24)
@@ -236,12 +258,10 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
 
             LinearSolveOrtho(E[m], Rho, Identity, OneMinusTransferLeft_Ortho(Psi1, QShift, K*Diag, Psi2,
                              Identity, Rho, HasEigenvalue1),
-                             TCond, Rhs, Tol, Verbose);
+                             TCond, Rhs, Tol, Verbose, AllowIncomplete && m == 0, Policy);
 
-            // do another orthogonalization -- this should be unncessary but for the paranoid...
-            std::complex<double> z = inner_prod(E[m], Rho);
-            E[m] -= std::conj(z) * Identity;
-            z = inner_prod(E[m], Rho);
+            // GMRES has already projected the returned iterate.
+            auto const z = inner_prod(E[m], Rho);
             if (Verbose > 2)
             {
                std::cerr << "z=" << norm_frob_sq(z) << '\n';
@@ -250,7 +270,6 @@ DecomposePerpendicularPartsLeft(MatrixPolyType const& C, std::complex<double> K,
             {
                WARNING("Possible numerical instability in triangular MPO solver")(z)(RhsNorm2);
             };
-            E[m] -= std::conj(z) * Identity;
             //DEBUG_TRACE(inner_prod(E[m], Rho))("should be zero");
          }
          else
@@ -279,7 +298,7 @@ DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
                             double TCond,
                             bool HasEigenvalue1,
                             double Tol,
-                            int Verbose)
+                            int Verbose, TriangularSolve::ResidualPolicy Policy)
 {
    // Identity and Rho are only used if HasEigenvalue1 is true
    // Components perpendicular to the identity satisfy equation (24)
@@ -288,7 +307,7 @@ DecomposePerpendicularPartsLeft(KMatrixPolyType const& C,
    {
       std::complex<double> K = I->first;  // the momentum (complex phase)
       E[K] = DecomposePerpendicularPartsLeft(I->second, I->first, Diag, Identity, Rho,
-                  Psi1, Psi2, QShift, TCond, HasEigenvalue1, Tol, Verbose);
+                  Psi1, Psi2, QShift, TCond, HasEigenvalue1, Tol, Verbose, false, Policy);
    }
    return E;
 }
@@ -305,7 +324,7 @@ DecomposePerpendicularPartsRight(MatrixPolyType const& C, std::complex<double> K
                                  double TCond,
                                  bool HasEigenvalue1,
                                  double Tol,
-                                 int Verbose)
+                                 int Verbose, bool AllowIncomplete)
 {
    // Identity and Rho are only used if HasEigenvalue1 is true
    // Components perpendicular to the identity satisfy equation (24)
@@ -349,14 +368,12 @@ DecomposePerpendicularPartsRight(MatrixPolyType const& C, std::complex<double> K
 
             LinearSolveOrtho(F[m], Rho, Identity, OneMinusTransferRight_Ortho(Psi1, QShift, K*Diag, Psi2,
                              Identity, Rho, HasEigenvalue1),
-                             TCond, Rhs, Tol, Verbose);
+                             TCond, Rhs, Tol, Verbose, AllowIncomplete && m == 0);
 
             //DEBUG_TRACE(m)(norm_frob(F[m]))(inner_prod(F[m], Rho));
 
-            // do another orthogonalization -- this should be unncessary but for the paranoid...
-            std::complex<double> z = inner_prod(F[m], Rho);
-            F[m] -= std::conj(z) * Identity;
-            z = inner_prod(F[m], Rho);
+            // GMRES has already projected the returned iterate.
+            auto const z = inner_prod(F[m], Rho);
             if (Verbose > 2)
             {
                std::cerr << "z=" << norm_frob_sq(z) << '\n';
@@ -365,7 +382,6 @@ DecomposePerpendicularPartsRight(MatrixPolyType const& C, std::complex<double> K
             {
                WARNING("Possible numerical instability in triangular MPO solver")(z);
             };
-            F[m] -= std::conj(z) * Identity;
          }
          else
          {
