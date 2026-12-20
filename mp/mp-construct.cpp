@@ -26,6 +26,7 @@
 #include "lattice/infinitelattice.h"
 #include "mp/copyright.h"
 #include "wavefunction/mpwavefunction.h"
+#include <cmath>
 
 namespace prog_opt = boost::program_options;
 
@@ -239,9 +240,11 @@ int main(int argc, char** argv)
          VectorBasis Basis(SL);
          Basis.push_back(Q, 1);
 
-         // Form the local A-matrix.
+         // ConstructFromOrthogonal expects left isometries. In the reduced
+         // basis A^dagger A includes the ratio d(left)/d(right).
          StateComponent A(LocalBasis, Basis, BasisPrev);
-         A[Index](0,0) = LinearAlgebra::Matrix<double>(1,1,1.0);
+         double const Value = Infinite ? std::sqrt(double(QPrev.degree()) / Q.degree()) : 1.0;
+         A[Index](0,0) = LinearAlgebra::Matrix<double>(1,1,Value);
          Psi.push_front(A);
 
          QPrev = Q;
@@ -265,6 +268,7 @@ int main(int argc, char** argv)
          VectorBasis Basis(SL);
          Basis.push_back(QLast, 1);
          RealDiagonalOperator Lambda = RealDiagonalOperator::make_identity(Basis);
+         Lambda *= 1.0 / std::sqrt(double(QLast.degree()));
 
          // Find the QShift if the first and last quantum numbers are Abelian.
          // If they are non-Abelian, then we require that the first and last quantum number are the same.
