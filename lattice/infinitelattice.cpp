@@ -638,7 +638,7 @@ BasicTriangularMPO sum_unit(BasicFiniteMPO const& JW2, BasicFiniteMPO const& Op2
    }
 
    Result.check_structure();
-   optimize(Result);
+   optimize(Result, TriangularMPOBoundary::TrimPadding);
    return Result;
 }
 
@@ -880,7 +880,7 @@ BasicTriangularMPO sum_string(SiteListType const& SiteList, BasicFiniteMPO const
    }
 
    Result.check_structure();
-   optimize(Result);
+   optimize(Result, TriangularMPOBoundary::TrimPadding);
    return Result;
 }
 
@@ -1141,7 +1141,7 @@ BasicTriangularMPO sum_string(SiteListType const& SiteList, BasicFiniteMPO const
    }
 
    Result.check_structure();
-   optimize(Result);
+   optimize(Result, TriangularMPOBoundary::TrimPadding);
    return Result;
 }
 
