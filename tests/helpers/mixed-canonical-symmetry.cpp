@@ -226,6 +226,31 @@ void shifted_growth()
            "Incorrect growth of a rescaled, shifted unit cell");
 }
 
+// The first site annihilates charge one. Squaring the unreachable entry
+// at the second site overflows, even though the cell has unit amplitude.
+void unreachable_sector()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   VectorBasis bond(sym);
+   bond.push_back(zero, 1);
+   bond.push_back(one, 1);
+   StateComponent a(BasisList(zero), bond, bond), b(BasisList(zero), bond, bond);
+   a[0](0,0) = Block(1, 1, 1.);
+   b[0](0,0) = Block(1, 1, 1.);
+   b[0](1,1) = Block(1, 1, 1E160);
+   LinearWavefunction psi(sym);
+   psi.push_back(a);
+   psi.push_back(b);
+   MixedCanonicalOptions opts;
+   opts.RightSplit.emplace(bond, bond);
+   (*opts.RightSplit)(0,0) = Block(1, 1, 1.);
+   auto pair = mixed_canonicalize(psi, zero, opts);
+   require(pair.Converged && pair.GrowthMatvecs > 1 && std::abs(pair.Left.log_amplitude()) < Tol,
+           "Large unreachable block invalidated the growth check");
+   spectrum(pair.Left.lambda_r(), {{zero, 1.}});
+}
+
 // Both orientations have rectangular blocks, repeated charges and an
 // allowed but missing block. Compare the trial factors through their
 // Gram matrices, independently of the isometry or singular-vector gauge.
@@ -299,5 +324,6 @@ void test_mixed_symmetry()
    shifted_dimer(1e-12);
    shifted_markov();
    shifted_growth();
+   unreachable_sector();
    spin_examples();
 }

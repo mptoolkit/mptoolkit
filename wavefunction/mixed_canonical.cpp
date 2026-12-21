@@ -610,6 +610,20 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    return g;
 }
 
+// Inspect the raw coefficients directly. Even after site scaling, an
+// unreachable block can overflow a squared norm without affecting the cell.
+bool finite_coefficients(StateComponent const& a)
+{
+   for (int s = 0; s < a.size(); ++s)
+      for (auto i = iterate(a[s]); i; ++i)
+         for (auto j = iterate(i); j; ++j)
+            for (std::size_t r = 0; r < (*j).size1(); ++r)
+               for (std::size_t c = 0; c < (*j).size2(); ++c)
+                  if (!std::isfinite(std::abs((*j)(r,c))))
+                     return false;
+   return true;
+}
+
 // A rank-deficient fixed point can be confined to a weaker block. Estimate
 // the growth on the original scalar operator space from a full-support seed.
 // The eigenvector is used only for the residual, never for Schmidt weights.
@@ -623,7 +637,7 @@ std::optional<double> raw_log_growth(Sites const& raw, QuantumNumber const& q,
    for (std::size_t j = 0; j < raw.size(); ++j)
    {
       scaled.push_back(cell.SiteScale[j] * raw[j]);
-      if (!std::isfinite(norm_frob(scaled.back())))
+      if (!finite_coefficients(scaled.back()))
          return std::nullopt;
    }
    auto apply = [&](MatrixOperator y)
@@ -1009,13 +1023,8 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
       if (!raw.empty() && raw.back().Basis2() != a.Basis1())
          throw std::invalid_argument("Inconsistent internal iMPS bases");
       // Reject nonfinite entries before passing the first factor to LAPACK.
-      for (int s = 0; s < a.size(); ++s)
-         for (auto i = iterate(a[s]); i; ++i)
-            for (auto j = iterate(i); j; ++j)
-               for (std::size_t r = 0; r < (*j).size1(); ++r)
-                  for (std::size_t c = 0; c < (*j).size2(); ++c)
-                     if (!std::isfinite(std::abs((*j)(r,c))))
-                        throw std::invalid_argument("Nonfinite iMPS coefficient");
+      if (!finite_coefficients(a))
+         throw std::invalid_argument("Nonfinite iMPS coefficient");
       raw.push_back(a);
    }
    auto left = solve_gauge(raw, QShift, true, options);
