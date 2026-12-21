@@ -44,6 +44,9 @@ namespace LinearAlgebra
 //            then initialize to a default (2*NumEigen+10)
 // Sort       if true, then sort the eigenvalues in order of decreasing magnitude
 // Verbose    verbose output level
+// TryMaxIterations  positive for a bounded, optional solve. On ARPACK failure
+//            or incomplete convergence return empty eigenvalues and vectors.
+//            Zero keeps the original iteration limit and error handling.
 
 enum class WhichEigenvalues { LargestMagnitude, SmallestMagnitude, LargestReal, SmallestReal,
       LargestImag, SmallestImag, LargestAlgebraic, SmallestAlgebraic, BothEnds };
@@ -55,7 +58,10 @@ std::string ToStr(WhichEigenvalues);
 // if InitialGuess is nullptr, then let ARPACK choose the initial residual randomly
 template <typename MultFunc>
 Vector<std::complex<double>>
-DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which, std::complex<double> const* InitialGuess, double tol = 1e-10, std::vector<std::complex<double>>* OutputVectors = NULL, int ncv = 0, bool Sort = false, int Verbose = 0);
+DiagonalizeARPACK(MultFunc Mult, int n, int NumEigen, WhichEigenvalues which,
+                  std::complex<double> const* InitialGuess, double tol = 1e-10,
+                  std::vector<std::complex<double>>* OutputVectors = NULL, int ncv = 0,
+                  bool Sort = false, int Verbose = 0, int TryMaxIterations = 0);
 
 // Get the eigenvalues with the largest magnitude
 template <typename MultFunc>

@@ -36,6 +36,16 @@ struct MixedCanonicalOptions
    // Initial right factor in the input basis. Check the converged
    // growth rate against the independent left iteration.
    std::optional<RealDiagonalOperator> RightBoundary;
+   // Optional unpredicted boundary split from a completed sweep. For a
+   // leftward sweep Z B_1 supplies the left guess |Z|, for a rightward
+   // sweep A_N Z supplies the right guess |Z^dagger|. Supply at most one.
+   std::optional<MatrixOperator> LeftSplit, RightSplit;
+   // Maximum frozen mixed-transfer solves per gauge. Zero selects the
+   // original QR/LQ iteration. History=0 disables both accelerations.
+   int MaxGaugeUpdates = 24;
+   // Without a boundary split, defer frozen solves until the measured
+   // convergence of the ordinary gauge sweeps is persistently slow.
+   bool AdaptiveGaugeUpdates = false;
 };
 
 struct MixedCanonicalResult
@@ -43,6 +53,9 @@ struct MixedCanonicalResult
    InfiniteWavefunctionLeft Left;
    InfiniteWavefunctionRight Right;
    int Sweeps = 0;  // larger trial sweep count, excluding final reconstruction
+   int GaugeSolves = 0;   // frozen mixed problems, summed over both directions
+   int GaugeMatvecs = 0;  // cell transfer applications in those solves
+   int GrowthMatvecs = 0; // raw norm transfer applications, including the Ritz check
    int MixedIterations = 0;
    double GaugeResidual = 0;
    double MixedResidual = 0;
