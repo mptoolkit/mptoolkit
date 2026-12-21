@@ -170,9 +170,9 @@ SolveFirstOrderMPO_Right(StateComponent& F, LinearWavefunction const& Psi,
    // eigenvalue 1 on the diagonal
    double UnityEpsilon = 1E-12;
 
-   if (!classify(Op(0,0), UnityEpsilon).is_identity())
+   if (!classify(Op.right_string(), UnityEpsilon).is_identity())
    {
-      std::cerr << "SolveFirstOrderMPO_Right: fatal: MPO(0,0) must be the identity operator.\n";
+      std::cerr << "SolveFirstOrderMPO_Right: fatal: MPO(last,last) must be the identity operator.\n";
       PANIC("Fatal");
    }
 
@@ -222,7 +222,7 @@ SolveFirstOrderMPO_Right(StateComponent& F, LinearWavefunction const& Psi,
    int const Row = 0;
    if (!classify(Op(Row,Row), UnityEpsilon).is_identity())
    {
-      std::cerr << "SolveSimpleMPO_Right: fatal: MPO(d,d) must be the identity operator.\n";
+      std::cerr << "SolveFirstOrderMPO_Right: fatal: MPO(0,0) must be the identity operator.\n";
       PANIC("Fatal");
    }
 
