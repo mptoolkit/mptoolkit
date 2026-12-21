@@ -43,6 +43,9 @@ struct MixedCanonicalOptions
    // Maximum frozen mixed-transfer solves per gauge. Zero selects the
    // original QR/LQ iteration. History=0 disables both accelerations.
    int MaxGaugeUpdates = 24;
+   // Without a boundary split, defer frozen solves until the measured
+   // convergence of the ordinary gauge sweeps is persistently slow.
+   bool AdaptiveGaugeUpdates = false;
 };
 
 struct MixedCanonicalResult

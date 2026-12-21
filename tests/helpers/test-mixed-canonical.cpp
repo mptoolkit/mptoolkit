@@ -343,6 +343,22 @@ void test_hidden_dominant_block()
 
       if (g == 0.)
          continue;
+      MixedCanonicalOptions adaptive;
+      adaptive.AdaptiveGaugeUpdates = true;
+      auto switched = mixed_canonicalize(psi, q, adaptive);
+      require(switched.Converged && switched.GaugeSolves > 0 && switched.GrowthMatvecs > 1 &&
+              switched.Sweeps >= 48 && switched.Sweeps <= adaptive.MaxSweeps &&
+              switched.Left.Basis1().dim(0) == n && std::abs(switched.Left.log_amplitude()) < 1E-12,
+              "Adaptive switch failed to recover the dominant block");
+      double const b = norm_frob(switched.Left[0][1] * switched.Left.lambda_r());
+      require(std::abs(b*b - n/weight) < 1E-11, "Adaptive switch changed the state");
+
+      adaptive.MaxSweeps = 64;
+      auto shortRun = mixed_canonicalize(psi, q, adaptive);
+      require(shortRun.Sweeps <= adaptive.MaxSweeps &&
+              (!shortRun.Converged || shortRun.Left.Basis1().dim(0) == n),
+              "Adaptive switch exceeded its budget or selected a weak block");
+
       MixedCanonicalOptions limited;
       limited.MaxSweeps = 16;
       auto saved = mixed_canonicalize(psi, q, limited);

@@ -173,8 +173,14 @@ void shifted_markov()
       return result;
    };
 
-   auto cold = run([](int i) { return 1. + 0.25*i; }, {});
+   auto gauge = [](int i) { return 1. + 0.25*i; };
+   auto cold = run(gauge, {});
    require(cold.GaugeSolves > 0 && cold.GaugeMatvecs > 0, "Cold gauge eigensolve was skipped");
+   MixedCanonicalOptions adaptive;
+   adaptive.AdaptiveGaugeUpdates = true;
+   auto fast = run(gauge, adaptive);
+   require(fast.GaugeSolves == 0 && fast.GrowthMatvecs == 0,
+           "Adaptive solve interrupted fast ordinary sweeps");
 
    // d=1 gives column isometries and d=c gives row isometries. A cyclic
    // permutation on the opposite leg distinguishes the two polar factors.

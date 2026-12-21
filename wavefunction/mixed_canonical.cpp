@@ -267,10 +267,40 @@ struct Gauge
 {
    MatrixOperator Seed;
    Sweep Cell;
-   double Error;
-   int Steps;
+   double Error = 0;
+   int Steps = 0;
    int Solves = 0;
    int Matvecs = 0;
+   bool Slow = false;
+};
+
+// Estimate the remaining sweeps from the decrease of the best residual.
+// Sample over several Anderson histories and require two slow intervals
+// so a transient or a rejected extrapolation cannot decide the switch.
+struct GaugeProgress
+{
+   int LastStep = 0;
+   double LastError = 0;
+   bool Behind = false;
+
+   bool slow(int step, double best, MixedCanonicalOptions const& options)
+   {
+      int const elapsed = step - LastStep;
+      int const remaining = options.MaxSweeps - step;
+      if (elapsed < 16 || remaining < 16)
+         return false;
+      // A frozen solve costs many transfer applications. Give ordinary
+      // sweeps up to 256 further trials in the geometric forecast.
+      double const target = 0.1 * options.Tolerance;
+      bool const behind = LastStep && best > options.Tolerance &&
+         elapsed * (std::log(best) - std::log(target)) >
+         std::min(256, remaining) * (std::log(LastError) - std::log(best));
+      bool const switchNow = Behind && behind;
+      Behind = behind;
+      LastStep = step;
+      LastError = best;
+      return switchNow;
+   }
 };
 
 // Near closure a tiny direction can still have a large relative error.
@@ -319,6 +349,7 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    double checkpoint = std::numeric_limits<double>::infinity();
    int nextCheck = 1;
    std::deque<Sample> history;
+   GaugeProgress progress;
    double previous = 0;
    MatrixOperator fallback;
    bool accelerated = false;
@@ -354,6 +385,8 @@ Gauge iterate_gauge(Sites const& raw, QuantumNumber const& q, bool left,
          return {seed, std::move(cell), error, step};
       if (!preliminary && step >= 32 && error <= options.Tolerance * 0.1)
          return refine(raw, q, left, options, {seed, std::move(cell), error, step});
+      if (options.AdaptiveGaugeUpdates && progress.slow(step, bestError, options))
+         return {bestSeed, {}, bestError, step, 0, 0, true};
       // A seed already near closure can leave too little signal in
       // consecutive differences to accelerate a very slow direction.
       // Restart at most once, within the same sweep budget.
@@ -415,6 +448,8 @@ Gauge polish_gauge(Sites const& raw, QuantumNumber const& q, bool left,
                    MixedCanonicalOptions options, MatrixOperator const* initial)
 {
    auto first = iterate_gauge(raw, q, left, options, true, initial);
+   if (first.Slow)
+      return first;
    if (first.Steps == options.MaxSweeps)
    {
       finish_gauge(first, raw, q, left);
@@ -448,6 +483,13 @@ Gauge polish_gauge(Sites const& raw, QuantumNumber const& q, bool left,
    // to avoid cancellation in the smallest singular directions.
    MatrixOperator warm = d;
    auto g = iterate_gauge(rotated, q, left, options, false, &warm);
+   if (g.Slow)
+   {
+      // Return the latest good seed in the original seam basis.
+      g.Seed = (U * g.Seed) * herm(U);
+      g.Steps += first.Steps;
+      return g;
+   }
    finish_gauge(g, rotated, q, left);
    g.Seed = (U * g.Seed) * herm(U);
    auto& A = g.Cell.Isometries;
@@ -503,6 +545,12 @@ struct GaugeStart
    int Steps = 0, Solves = 0, Matvecs = 0;
 };
 
+bool can_freeze(VectorBasis const& bond)
+{
+   auto const size = PackMatrixOperator(bond, bond).size();
+   return size >= 32 && size <= std::numeric_limits<int>::max() / 32;
+}
+
 void prepare_gauge(Sites const& raw, QuantumNumber const& q, bool left,
                    MixedCanonicalOptions const& options, MatrixOperator const* initial,
                    GaugeStart& start, int coldSteps)
@@ -524,8 +572,7 @@ void prepare_gauge(Sites const& raw, QuantumNumber const& q, bool left,
       f.normalize();
       x = left ? f.positive_right() : f.positive_left();
    }
-   auto const size = PackMatrixOperator(bond, bond).size();
-   if (size < 32 || size > std::numeric_limits<int>::max() / 32)
+   if (!can_freeze(bond))
    {
       if (split)
       {
@@ -590,8 +637,20 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
                   MixedCanonicalOptions options, MatrixOperator const* initial = nullptr, int coldSteps = 4)
 {
    GaugeStart start;
+   Gauge early;
    if (options.History && options.MaxGaugeUpdates)
    {
+      // Keep explicit splits and growth-check retries on their own paths.
+      // Switch at most once per gauge and charge every trial to its budget.
+      if (options.AdaptiveGaugeUpdates && !options.LeftSplit && !options.RightSplit &&
+          can_freeze(left ? raw.front().Basis1() : raw.back().Basis2()))
+      {
+         early = polish_gauge(raw, q, left, options, initial);
+         if (!early.Slow)
+            return early;
+         initial = &early.Seed;
+         options.MaxSweeps -= early.Steps;
+      }
       try
       {
          prepare_gauge(raw, q, left, options, initial, start, coldSteps);
@@ -602,9 +661,10 @@ Gauge solve_gauge(Sites const& raw, QuantumNumber const& q, bool left,
          start.Seed.reset();
       }
    }
+   options.AdaptiveGaugeUpdates = false;
    options.MaxSweeps -= start.Steps;
    auto g = polish_gauge(raw, q, left, options, start.Seed ? &*start.Seed : initial);
-   g.Steps += start.Steps;
+   g.Steps += start.Steps + early.Steps;
    g.Solves = start.Solves;
    g.Matvecs = start.Matvecs;
    return g;
@@ -790,6 +850,7 @@ bool check_gauge_growth(Sites const& raw, QuantumNumber const& q, MixedCanonical
          if (g.Steps >= options.MaxSweeps || (g.Error <= tol && g.Cell.LogScale > *growth + allowance))
             break;
          auto cold = options;
+         cold.AdaptiveGaugeUpdates = false;
          cold.MaxSweeps -= g.Steps;
          cold.MaxGaugeUpdates = delay ? options.MaxGaugeUpdates - g.Solves : 0;
          cold.LeftSplit.reset();

@@ -42,16 +42,14 @@ auto const& right = pair.Right;
 
 ## Choosing an algorithm in mp-iapply
 
-* The default, also selected by `--mixed-canonical`, uses ordinary inverse-free
-  gauge sweeps and singular values of the mixed centre. Use `--max-sweeps N`
-  to set the trial budget per direction and for the final centre iteration.
-  The default is 512.
-* Try `--max-gauge-updates 24` if the gauge sweeps converge slowly. This
-  allows up to 24 frozen mixed-transfer solves per direction. Each solve
-  can cost dozens of transfer applications, so fewer sweeps can still
-  take longer, particularly for SU(2) MPO applications. Compare wall time
-  with the default `--max-gauge-updates 0`. Use `-v` to see separate counts
-  for sweeps, eigensolves and growth checks.
+* The default, also selected by `--mixed-canonical`, starts with inverse-free
+  gauge sweeps. Each direction can switch to frozen mixed-transfer solves
+  if progress stays slow. Use `--max-sweeps N` to set the trial budget per
+  direction and for the final centre iteration. The default is 512.
+* Use `--max-gauge-updates 0` to stay with ordinary sweeps. An explicit
+  positive value, e.g. `--max-gauge-updates 24`, requests early eigensolves
+  where eligible and sets their limit per direction. Use `-v` to compare
+  sweep counts, eigensolves and transfer applications.
 * `--legacy-canonical` uses the density-matrix algorithm explicitly.
   It can be faster. Computing $\lambda$ from a density eigenvalue
   $\lambda^2$ limits the accuracy of small amplitudes.
@@ -175,9 +173,42 @@ or uses its budget, ordinary gauge refinement continues.
   $V\Sigma V^\dagger$ on the left. Supply a scalar split in the native
   basis of the cut. Leave `RightBoundary` unset when supplying a split.
 * In the C++ interface, `MaxGaugeUpdates` defaults to 24 frozen solves per
-  direction. Set it to zero for the ordinary factor sweeps used by default
-  in `mp-iapply`. `History=0` disables both the
-  eigensolves and the sweep extrapolation.
+  direction. Set it to zero for ordinary factor sweeps. `History=0` disables
+  both the eigensolves and the sweep extrapolation.
+
+### When is it cheaper to keep sweeping?
+
+A sweep updates the gauge and implicitly changes the isometries. A frozen
+solve uses the same isometries for many transfer applications. It can
+resolve a slow direction quickly, but the new gauge can also change those
+isometries enough to require another solve. For example, on one two-site
+SU(2) Heisenberg MPO application a limit of two solves per direction
+reduced the maximum sweep count from 161 to 107. The four solves took
+164 transfer applications and the growth check took another 50. The call
+was slower overall. On some critical Ising cells the sweeps alone would
+exhaust the default budget before closing the gauge.
+
+The CLI enables `AdaptiveGaugeUpdates` unless a fixed limit is supplied.
+For each direction, record the best normalized gauge residual $e_k$ at
+intervals of at least 16 trial sweeps. For two successive measurements
+$e_j,e_k$ with $j<k$, estimate the logarithmic decrease per sweep
+
+$$
+r = \frac{\log e_j-\log e_k}{k-j}.
+$$
+
+With tolerance $\tau$, count the interval as slow if $e_k>\tau$ and
+$r\min(256, N_{\rm remaining}) < \log(e_k/(0.1\tau))$. This estimates
+whether continued geometric decay would reach the refinement target.
+Two consecutive slow intervals trigger a switch from the best factor,
+provided at least 16 sweeps remain. Changing the seam basis restarts the
+measurement. At most one switch occurs per gauge attempt. The initial
+sweeps, updates and refinement share the sweep budget.
+
+The window and forecast length are cost heuristics. They have no role
+in accepting a solution. The closure and growth tests below still apply.
+Explicit boundary splits and retries after a growth mismatch use their
+own starting procedures.
 
 ### Checking growth before discarding support
 
@@ -289,6 +320,8 @@ or failed recovery returns the input with a warning.
 | `RankTolerance` | $8\epsilon_{\rm double}$ | Retain normalized singular values strictly above this amplitude |
 | `MaxSweeps` | 512 | Trial sweep budget per direction, also used separately for the mixed iteration. Final reconstruction is separate |
 | `History` | 5 | Extrapolation history length. Zero disables extrapolation |
+| `MaxGaugeUpdates` | 24 | Maximum frozen solves per direction. Zero disables them |
+| `AdaptiveGaugeUpdates` | false | Defer solves until progress stays slow. Enabled by default in the CLI |
 | `RightBoundary` | unset | Initial right Schmidt matrix in the input basis |
 
 A $10^{-14}$ amplitude can survive a $10^{-13}$ convergence tolerance.
