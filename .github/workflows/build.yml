@@ -13,7 +13,7 @@ env:
   OMP_NUM_THREADS: '1'
   CTEST_TARGETS: >-
     testexponential test-kondo test-trace-distance test-mixed-canonical test-check-ortho-fixtures mp-check-ortho
-    test-operator-prod-inner test-triangular-compression test-expansion mp-dmrg mp-construct spinchain-u1
+    test-operator-prod-inner test-triangular-compression test-expansion mp-dmrg mp-construct mp-iapply spinchain-u1
     mp-tdvp mp-itdvp mp-ibc-create mp-ibc-tdvp
     test-local-fidelity test-gmres test-triangular-mpo-solver
 

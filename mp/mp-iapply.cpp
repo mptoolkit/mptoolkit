@@ -32,6 +32,7 @@
 #include "lattice/unitcell-parser.h"
 #include "lattice/infinite-parser.h"
 #include "common/statistics.h"
+#include <filesystem>
 #include <utility>
 
 namespace prog_opt = boost::program_options;
@@ -121,11 +122,17 @@ int main(int argc, char** argv)
          std::cout << "Loading wavefunction..." << std::endl;
 
       pvalue_ptr<MPWavefunction> PsiPtr;
+      // Creating the destination heap truncates it immediately. Defer a
+      // forced replacement until the applied state has passed the checks.
+      bool const Replace = Force && InputFile != OutputFile && std::filesystem::exists(OutputFile);
       if (InputFile == OutputFile)
          PsiPtr = pheap::OpenPersistent(InputFile.c_str(), mp_pheap::CacheSize());
       else
       {
-         pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize(), false, Force);
+         if (Replace)
+            mp_pheap::InitializeTempPHeap();
+         else
+            pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize());
          PsiPtr = pheap::ImportHeap(InputFile);
       }
 
@@ -225,10 +232,16 @@ int main(int argc, char** argv)
       PsiPtr.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));
       PsiPtr.mutate()->SetDefaultAttributes();
 
+      if (Replace)
+      {
+         pheap::ExportHeap(OutputFile, PsiPtr);
+         pheap::Shutdown();
+      }
+      else
+         pheap::ShutdownPersistent(PsiPtr);
+
       if (Verbose > 0)
          std::cout << "Finished." << std::endl;
-
-      pheap::ShutdownPersistent(PsiPtr);
    }
    catch (prog_opt::error& e)
    {

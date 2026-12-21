@@ -390,6 +390,11 @@ leaves the spectrum unresolved, the check warns and allows saving. It also
 warns if the identity is too inaccurate a fixed point, as can happen on a
 raw cell returned for recovery. This warning leaves `Converged` unchanged.
 
+When `mp-iapply -f` would overwrite a separate existing destination, it
+uses a temporary heap during the calculation. A rejected state leaves
+both files unchanged. Replacement begins only after the checks pass.
+This does not protect against an I/O error during the final export.
+
 ## Recovering an unconverged state
 
 If a finite result misses the tolerance, the solver warns on standard error
