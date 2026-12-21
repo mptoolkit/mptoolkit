@@ -1100,7 +1100,7 @@ bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
          mismatch = std::hypot(mismatch, norm_frob(x * a - a * next));
          x = std::move(next);
       }
-      if (mismatch <= 1E-10)
+      if (mismatch <= 8 * floor)
          throw DegenerateScalarFixedPoint(
             "Degenerate principal iMPS transfer eigenvalue (second scalar +1 on the retained support). "
             "Cannot save an ambiguous boundary state.");

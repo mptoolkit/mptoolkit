@@ -218,6 +218,12 @@ void test_scalar_fixed_point()
    require(unresolved.Converged &&
            warning.str().find("could not verify uniqueness") != std::string::npos,
            "An inconclusive scalar check must warn and allow saving");
+   // A gap below eigenvalue precision can still leave an easily
+   // measurable transition amplitude (here about 7e-12).
+   warning.str("");
+   auto coupled = mixed_canonicalize(markov(std::sqrt(0.5), 1E-22, 0., 1.), q);
+   require(coupled.Converged && warning.str().find("could not verify uniqueness") != std::string::npos,
+           "A resolved local coupling was mistaken for an exact direct sum");
 }
 
 void test_right_boundary()
