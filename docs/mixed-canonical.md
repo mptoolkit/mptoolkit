@@ -42,11 +42,16 @@ auto const& right = pair.Right;
 
 ## Choosing an algorithm in mp-iapply
 
-* The default, also selected by `--mixed-canonical`, uses singular values of
-  the mixed centre. On larger cuts it uses mixed transfer eigensolves to
-  accelerate the gauge sweeps. Use `--max-sweeps N` to set the trial budget
-  per direction and for the final centre iteration. The default is 512.
-  The verbose report counts the eigensolver's transfer applications separately.
+* The default, also selected by `--mixed-canonical`, uses ordinary inverse-free
+  gauge sweeps and singular values of the mixed centre. Use `--max-sweeps N`
+  to set the trial budget per direction and for the final centre iteration.
+  The default is 512.
+* Try `--max-gauge-updates 24` if the gauge sweeps converge slowly. This
+  allows up to 24 frozen mixed-transfer solves per direction. Each solve
+  can cost dozens of transfer applications, so fewer sweeps can still
+  take longer, particularly for SU(2) MPO applications. Compare wall time
+  with the default `--max-gauge-updates 0`. Use `-v` to see separate counts
+  for sweeps, eigensolves and growth checks.
 * `--legacy-canonical` uses the density-matrix algorithm explicitly.
   It can be faster. Computing $\lambda$ from a density eigenvalue
   $\lambda^2$ limits the accuracy of small amplitudes.
@@ -169,8 +174,9 @@ or uses its budget, ordinary gauge refinement continues.
   guesses are $U\Sigma U^\dagger$ on the right cut and
   $V\Sigma V^\dagger$ on the left. Supply a scalar split in the native
   basis of the cut. Leave `RightBoundary` unset when supplying a split.
-* `MaxGaugeUpdates` defaults to 24 frozen solves per direction. Set it
-  to zero for ordinary factor sweeps. `History=0` disables both the
+* In the C++ interface, `MaxGaugeUpdates` defaults to 24 frozen solves per
+  direction. Set it to zero for the ordinary factor sweeps used by default
+  in `mp-iapply`. `History=0` disables both the
   eigensolves and the sweep extrapolation.
 
 ### Checking growth before discarding support
@@ -357,6 +363,12 @@ Invalid input, a zero wavefunction and nonfinite results still raise exceptions.
 * Dense gauge rotations and roundoff can turn a mathematical zero into a
   small positive singular value. The support threshold is a numerical
   choice. Test sensitivity to it when the rank itself matters.
+* The stored iMPS keeps its overall scale in `LogAmplitude`. An arbitrary
+  raw cell can still have a huge entry on one site that a later site
+  annihilates. The intermediate norm transfer can overflow before reaching
+  that site, even when the whole cell has unit amplitude. An inconclusive
+  growth check warns and preserves the input. In this case try ordinary
+  sweeps with `--max-gauge-updates 0`.
 * A degenerate dominant eigenspace needs a prescription for its boundary
   state. This routine neither determines that prescription nor certifies
   dominance. Sectors with smaller growth rates can disappear in the

@@ -71,10 +71,14 @@ tests:
       - run: mp-iapply --legacy-canonical "lat:prod_unit(I(0))" neel legacy
         outputs:
           old: legacy
-      - run: mp-iapply --mixed-canonical "lat:prod_unit(I(0))" legacy mixed
+      - run: mp-iapply --mixed-canonical --max-gauge-updates 0 "lat:prod_unit(I(0))" legacy mixed
         outputs:
           state: mixed
+      - run: mp-iapply --max-gauge-updates 24 "lat:prod_unit(I(0))" mixed accelerated
+        outputs:
+          result: accelerated
     expect:
       - check_ortho_left_abs: {state: legacy, approx: 0.0, abs: 1e-12}
       - check_ortho_left_abs: {state: mixed, approx: 0.0, abs: 1e-12}
       - expectation_real: {state: mixed, operator: "lat:Sz(0)", approx: 0.5, abs: 1e-12}
+      - expectation_real: {state: accelerated, operator: "lat:Sz(0)", approx: 0.5, abs: 1e-12}

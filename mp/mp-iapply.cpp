@@ -62,6 +62,8 @@ int main(int argc, char** argv)
           "use the previous density-matrix orthogonalization")
          ("max-sweeps", prog_opt::value(&Options.MaxSweeps),
           "limit mixed canonicalization sweeps per direction (default 512)")
+         ("max-gauge-updates", prog_opt::value(&Options.MaxGaugeUpdates)->default_value(0),
+          "limit frozen mixed-transfer solves per direction (0 for ordinary inverse-free sweeps)")
          ("force,f", prog_opt::bool_switch(&Force),
           "allow overwriting the output file, if it already exists")
          ("verbose,v",  prog_opt_ext::accum_value(&Verbose),
@@ -106,6 +108,9 @@ int main(int argc, char** argv)
          throw prog_opt::error("choose only one of --mixed-canonical, --legacy-canonical and --assume-orthogonal");
       if (vm.count("max-sweeps") && (LegacyCanonical || AssumeOrthogonal || Options.MaxSweeps < 1))
          throw prog_opt::error("--max-sweeps requires mixed canonicalization and a positive count");
+      if (!vm["max-gauge-updates"].defaulted() &&
+          (LegacyCanonical || AssumeOrthogonal || Options.MaxGaugeUpdates < 0))
+         throw prog_opt::error("--max-gauge-updates requires mixed canonicalization and a nonnegative count");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
