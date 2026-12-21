@@ -52,6 +52,7 @@ struct MixedCanonicalResult
    int Sweeps = 0;  // larger trial sweep count, excluding final reconstruction
    int GaugeSolves = 0;   // frozen mixed problems, summed over both directions
    int GaugeMatvecs = 0;  // cell transfer applications in those solves
+   int GrowthMatvecs = 0; // raw norm transfer applications, including the Ritz check
    int MixedIterations = 0;
    double GaugeResidual = 0;
    double MixedResidual = 0;

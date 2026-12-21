@@ -189,6 +189,41 @@ void shifted_markov()
    auto a = run([](int) { return 1.; }, forward);
    auto b = run(c, backward);
    require(a.GaugeSolves == 0 && b.GaugeSolves == 0, "Exact shifted split required a gauge eigensolve");
+   require(!cold.GrowthMatvecs && !a.GrowthMatvecs && !b.GrowthMatvecs,
+           "Full-support gauges required an extra growth check");
+}
+
+// The original norm transfer has a nonzero shift and would overflow on
+// the first tensor if we scaled the result after contracting both legs.
+void shifted_growth()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   VectorBasis left(sym), right(sym);
+   left.push_back(one, 2);
+   right.push_back(zero, 2);
+   BasisList local(one);
+   local.push_back(one);
+   StateComponent a(local, left, right);
+   StateComponent b(BasisList(zero), right, right);
+   b[0](0,0) = Block(2, 2, 0.);
+   for (int i = 0; i < 2; ++i)
+   {
+      a[i](0,0) = Block(2, 2, 0.);
+      a[i](0,0)(i,i) = 1E200;
+      b[0](0,0)(i,i) = i == 0 ? 1E-200 : 0.8E-200;
+   }
+   LinearWavefunction psi(sym);
+   psi.push_back(a);
+   psi.push_back(b);
+   MixedCanonicalOptions opts;
+   opts.RightSplit.emplace(right, right);
+   (*opts.RightSplit)(0,0) = Block(2, 2, 0.);
+   (*opts.RightSplit)(0,0)(1,1) = 1.;
+   auto pair = mixed_canonicalize(psi, one, opts);
+   require(pair.Converged && pair.GrowthMatvecs > 1 && pair.Left.qshift() == one &&
+           pair.Left.Basis1().dim(0) == 1 && std::abs(pair.Left.log_amplitude()) < 1E-12,
+           "Incorrect growth of a rescaled, shifted unit cell");
 }
 
 // Both orientations have rectangular blocks, repeated charges and an
@@ -263,5 +298,6 @@ void test_mixed_symmetry()
    shifted_dimer(0.);
    shifted_dimer(1e-12);
    shifted_markov();
+   shifted_growth();
    spin_examples();
 }

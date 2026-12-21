@@ -181,7 +181,8 @@ int main(int argc, char** argv)
             std::cout << "Mixed canonicalization used up to " << Result.Sweeps
                       << " sweeps per direction, mixed transfer iterations " << Result.MixedIterations << '\n'
                       << "Gauge eigensolves " << Result.GaugeSolves
-                      << ", transfer applications " << Result.GaugeMatvecs << '\n'
+                      << ", transfer applications " << Result.GaugeMatvecs
+                      << ", growth check applications " << Result.GrowthMatvecs << '\n'
                       << "Gauge residual " << Result.GaugeResidual
                       << ", mixed residual " << Result.MixedResidual << '\n'
                       << "Max isometry error " << Result.MaxIsometryError

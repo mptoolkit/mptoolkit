@@ -18,6 +18,7 @@
 #include <complex>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -299,6 +300,60 @@ void test_gauge_fallback()
    }
 }
 
+// A six-dimensional left isometry plus a weaker product branch. Changing
+// the virtual basis can make *both* frozen problems prefer the product.
+// On the first block A0 = diag(cos t), A1 = U diag(sin t) with U an
+// orthogonal cosine transform. The right density is proportional to
+// diag(1/sin^2 t), so the probability of physical index 1 is known.
+void test_hidden_dominant_block()
+{
+   constexpr int n = 6;
+   SymmetryList sym("Null:Null");
+   QuantumNumber q(sym);
+   VectorBasis bond(sym);
+   bond.push_back(q, n+1);
+   BasisList local(q);
+   local.push_back(q);
+   for (double g : {0., 3.})
+   {
+      StateComponent M(local, bond, bond);
+      for (int k = 0; k < 2; ++k)
+         M[k](0,0) = Block(n+1, n+1, 0.);
+      double weight = 0.;
+      for (int j = 0; j < n; ++j)
+      {
+         double const t = 0.8 * (1. + double(j)/n);
+         weight += 1. / (std::sin(t) * std::sin(t));
+         M[0](0,0)(j,j) = std::cos(t);
+         for (int i = 0; i < n; ++i)
+         {
+            double const u = std::sqrt((i ? 2. : 1.) / n) * std::cos(std::numbers::pi * (j+0.5)*i/n);
+            M[1](0,0)(i,j) = u * std::sin(t) * std::exp(g * (i-j)/(n-1));
+         }
+      }
+      M[0](0,0)(n,n) = 0.99;
+      LinearWavefunction psi(sym);
+      psi.push_back(M);
+      auto r = mixed_canonicalize(psi, q);
+      require(r.Converged && !r.StoredInput && r.Left.Basis1().dim(0) == n &&
+              std::abs(r.Left.log_amplitude()) < 1E-12, "Lost dominant block under similarity");
+      require(r.GrowthMatvecs > 1, "Skipped growth check on deficient gauges");
+      double const a = norm_frob(r.Left[0][1] * r.Left.lambda_r());
+      require(std::abs(a*a - n/weight) < 1E-11, "Wrong local probability on dominant block");
+
+      if (g == 0.)
+         continue;
+      MixedCanonicalOptions limited;
+      limited.MaxSweeps = 16;
+      auto saved = mixed_canonicalize(psi, q, limited);
+      require(!saved.Converged && saved.StoredInput && saved.Sweeps <= limited.MaxSweeps &&
+              saved.GrowthMatvecs > 1,
+              "Accepted a weak block without enough sweeps to retry");
+      require(norm_frob(saved.Left[0] - M) == 0. && norm_frob(saved.Right[0] - M) == 0.,
+              "Growth check recovery did not preserve the input");
+   }
+}
+
 void test_support()
 {
    // The second block dies away in the thermodynamic limit. Isometries
@@ -472,6 +527,7 @@ int main()
       test_scaled_cell();
       test_right_boundary();
       test_gauge_fallback();
+      test_hidden_dominant_block();
       test_support();
       test_sweep_limit();
       test_excessive_cutoff();

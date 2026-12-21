@@ -173,10 +173,32 @@ or uses its budget, ordinary gauge refinement continues.
   to zero for ordinary factor sweeps. `History=0` disables both the
   eigensolves and the sweep extrapolation.
 
-A split confined to a weaker invariant sector can have zero closure error.
-When both gauges close but their growth rates differ, the accelerated
-routine keeps the stronger gauge and retries the other direction from
-scratch within its remaining budget.
+### Checking growth before discarding support
+
+Both frozen solves can close on the same weaker invariant block. Then
+the growth rates agree and the returned tensors can be perfectly
+orthogonal even though an entire physical component is missing.
+
+One full-rank closed gauge suffices in exact arithmetic. For example,
+if $T(X^\dagger X)=a^2 X^\dagger X$ for the original norm transfer
+$T$, pair this with a positive leading eigenmatrix $P$ of $T^\dagger$.
+Then $(a^2-\rho(T))\operatorname{tr}(P X^\dagger X)=0$. Full rank
+makes this trace strictly positive.
+
+After a frozen solve or a supplied split, inspect the normalized singular
+values from the two seam SVDs. If both minima are at most the square root
+of the tolerance, or closure, growth or common support checks fail, start
+a separate norm-transfer solve from the identity on the original bond.
+Scale each tensor before contracting either leg and include the cell shift.
+Check that the Ritz value is positive and real to numerical precision and
+recompute its residual on the full scaled transfer. Only the estimated
+log growth is used to select gauges. This numerical check cannot certify
+dominance for every ill-conditioned transfer.
+
+Keep compatible gauges. Retry from the identity with up to 16 then 64
+preliminary sweeps before freezing, then try ordinary sweeps alone.
+Retries share the original per-direction budgets. An inconclusive check
+or failed recovery returns the input with a warning.
 
 ## Obtaining both isometries from the input
 
@@ -286,8 +308,9 @@ is within tolerance. Recompute the Gram and centre residuals on the final
 tensors.
 
 `GaugeSolves` and `GaugeMatvecs` count the frozen solves and their cell
-transfer applications across both directions. `MixedIterations` counts
-only the subsequent centre iteration.
+transfer applications across both directions. `GrowthMatvecs` counts
+the separate norm-transfer applications, including the residual check.
+`MixedIterations` counts only the subsequent centre iteration.
 `GaugeResidual` is the larger boundary factor mismatch and `MixedResidual`
 combines all local defects and the shifted closure in quadrature.
 `MaxDiscardedNorm` and `MaxSupportError` track support reduction.
@@ -306,7 +329,7 @@ residuals before relying on its canonical form.
 
 * If the gauges close but the mixed or final residuals are too large, the
   output contains the approximate canonical tensors.
-* If the gauges fail to close, the two growth rates disagree, or the
+* If the gauges fail to close, the growth check fails, or the
   support projection would change the state beyond tolerance, closing
   the cell could change its physical amplitudes. In this case
   `StoredInput == true`. Both orientations contain the original tensors
