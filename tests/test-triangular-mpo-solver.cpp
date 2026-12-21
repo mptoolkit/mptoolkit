@@ -2,6 +2,7 @@
 // Distributed under the GNU General Public License, version 3 or later.
 
 #include "mp-algorithms/triangular_mpo_solver.h"
+#include "mp-algorithms/triangular_mpo_solver_helpers.h"
 #include "interface/inittemp.h"
 #include <cmath>
 #include <iostream>
@@ -10,6 +11,75 @@
 
 void CheckNonnormalCondition();
 void CheckTriangularPrecision();
+
+static void CheckMaskedDiagonals()
+{
+   SymmetryList Sym("Null:Null");
+   QuantumNumber Q(Sym);
+   BasisList Site(Q), Aux(Q);
+   Aux.push_back(Q);
+   Aux.push_back(Q);
+   auto Middle = Aux;
+   Middle.push_back(Q);
+   auto Id = SimpleOperator::make_identity(Site);
+
+   // Across the cell the three rows are (1,2,0), (0,x,3), (0,0,1).
+   // The middle channel changes index inside the cell. Its local (1,1)
+   // entry on the second site feeds the source even when x is zero.
+   BasicTriangularMPO Op(2);
+   Op[0] = OperatorComponent(Site, Aux, Middle);
+   Op[1] = OperatorComponent(Site, Middle, Aux);
+   Op[0](0,0) = Id;
+   Op[0](0,1) = 2.0 * Id;
+   Op[0](1,2) = Id;
+   Op[0](2,3) = Id;
+   Op[1](0,0) = Id;
+   Op[1](1,1) = Id;
+   Op[1](2,2) = 3.0 * Id;
+   Op[1](3,2) = Id;
+
+   VectorBasis Bond(Sym);
+   Bond.push_back(Q, 1);
+   auto I = MatrixOperator::make_identity(Bond);
+   StateComponent A(Site, Bond, Bond);
+   A[0] = I;
+   LinearWavefunction Cell(Sym);
+   Cell.push_back(A);
+   Cell.push_back(A);
+
+   // The excitation source adds n to the phase-weighted injection.
+   // A zero diagonal gives C(n-1), so the constant term includes -1.
+   std::vector<KMatrixPolyType> Left(1), Right(1), Source(3);
+   std::complex<double> const Phase(0,1);
+   Left[0][1.0][0] = Right[0][1.0][0] = I;
+   Source[1][1.0][1] = I;
+   SolveMPO_EA_Left(Left, Source, Cell, Cell, Q, Op, I, I, Phase, 0, DefaultTol, DefaultEigenUnityEpsilon, false);
+   SolveMPO_EA_Right(Right, Source, Cell, Cell, Q, Op, I, I, Phase, 0, DefaultTol, DefaultEigenUnityEpsilon, false);
+   if (!(norm_frob(Left[1][1.0][0] - (2.0*Phase-1.0)*I) < 1e-12 &&
+         norm_frob(Right[1][1.0][0] - (3.0*Phase-1.0)*I) < 1e-12))
+      throw std::runtime_error("Lost the excitation phase or polynomial shift");
+
+   for (double x : {0.0, 0.5})
+   {
+      if (x != 0)
+         Op[1](2,1) = x * Id;
+      for (auto const& Mask : {mask_column(Op, 1), mask_row(Op, 1)})
+      {
+         auto Diag = TriangularSolve::MaskedDiagonal(Op, 1, Mask);
+         auto const Class = classify(Diag);
+         if (x == 0 && (Diag.size() != 0 || !Class.is_null()))
+            throw std::runtime_error("Extracted an unreachable diagonal");
+         if (x != 0 && (!Class.is_prop_identity() || Class.factor() != x))
+            throw std::runtime_error("Lost a returning diagonal path");
+      }
+
+      std::vector<MatrixPolyType> E, F;
+      SolveSimpleMPO_Left(E, Cell, Q, Op, I, I, 1.0, false, 0, DefaultTol, DefaultEigenUnityEpsilon, 0);
+      SolveSimpleMPO_Right(F, Cell, Q, Op, I, I, 1.0, false, 0, DefaultTol, DefaultEigenUnityEpsilon, 0);
+      if (!(norm_frob(E[1][0] - (2.0/(1-x))*I) < 1e-12 && norm_frob(F[1][0] - (3.0/(1-x))*I) < 1e-12))
+         throw std::runtime_error("Incorrect off-diagonal source or geometric sum");
+   }
+}
 
 static void CheckInitialEnvironments(double Amplitude, bool Limited)
 {
@@ -120,6 +190,7 @@ int main(int argc, char** argv)
       // A small Hamiltonian still has a resolvable relative residual.
       if (!Limited)
       {
+         CheckMaskedDiagonals();
          CheckInitialEnvironments(0x1p-48, false);
          CheckNonnormalCondition();
          CheckTriangularPrecision();

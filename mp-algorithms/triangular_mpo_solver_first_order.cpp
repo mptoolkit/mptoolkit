@@ -57,7 +57,7 @@ SolveFirstOrderMPO_Left(StateComponent& E, LinearWavefunction const& Psi,
       C = delta_shift(C, QShift);
 
       // Now do the classification, based on the properties of the diagonal operator
-      BasicFiniteMPO Diag = Op(Col, Col);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Col, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())
@@ -188,7 +188,7 @@ SolveFirstOrderMPO_Right(StateComponent& F, LinearWavefunction const& Psi,
       C.delta_shift(adjoint(QShift));
 
       // Now do the classification, based on the properties of the diagonal operator
-      BasicFiniteMPO Diag = Op(Row, Row);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Row, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())
