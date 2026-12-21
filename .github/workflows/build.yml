@@ -15,7 +15,7 @@ env:
     testexponential test-kondo test-trace-distance test-mixed-canonical test-check-ortho-fixtures mp-check-ortho
     test-operator-prod-inner test-triangular-compression test-expansion mp-dmrg mp-construct spinchain-u1
     mp-tdvp mp-itdvp mp-ibc-create mp-ibc-tdvp
-    test-local-fidelity test-gmres test-triangular-mpo-solver
+    test-local-fidelity test-lanczos test-gmres test-triangular-mpo-solver
 
 jobs:
   build:
