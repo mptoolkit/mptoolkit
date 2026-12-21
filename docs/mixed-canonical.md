@@ -377,8 +377,11 @@ $-1$, a resolved gap below $+1$, and a $+1$ confined to another symmetry
 sector are all allowed. A candidate second $+1$ must satisfy the original
 fixed-point equation and the local relations $X_{j-1}A_j^s=A_j^s X_j$.
 The latter can resolve a small coupling even when its square is below
-the precision of the eigenvalue. The extra cell applications are separate
-from the gauge and growth counters.
+the precision of the eigenvalue. A complex phase can tie $+1$ in real
+part. On retry, inspect up to four eigenvalues with the largest real
+parts and validate the candidate nearest $+1$ in the complex plane. If
+the tie extends beyond this group, a missing $+1$ remains possible.
+The extra cell applications are separate from the gauge and growth counters.
 
 A confirmed second scalar $+1$ raises `DegenerateScalarFixedPoint`, derived
 from `std::runtime_error`. It bypasses the ordinary recovery path. The check

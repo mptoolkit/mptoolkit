@@ -1067,23 +1067,36 @@ bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
       for (auto& z : guess)
          z = Complex(random(rng), random(rng));
       op.pack(project(op.unpack(guess.data())), guess.data());
+      // A peripheral phase can tie +1 in real part. On retry inspect
+      // a cluster and use the root nearest the shifted target 3.
+      int const count = ncv == 24 ? 1 : std::min(n, 4);
       auto eigen = LinearAlgebra::DiagonalizeARPACK(
-         op, n, 1, LinearAlgebra::WhichEigenvalues::LargestReal,
+         op, n, count, LinearAlgebra::WhichEigenvalues::LargestReal,
          guess.data(), 1E-14, &vector, ncv, false, 0, 256);
-      if (eigen.size() != 1 || vector.size() != guess.size())
+      if (int(eigen.size()) != count || vector.size() != count * guess.size())
          continue;
-      auto x = project(op.unpack(vector.data()));
+      int closest = 0;
+      double edge = eigen[0].real();
+      for (int i = 1; i < count; ++i)
+      {
+         edge = std::min(edge, eigen[i].real());
+         if (std::abs(eigen[i] - 3.) < std::abs(eigen[closest] - 3.))
+            closest = i;
+      }
+      auto x = project(op.unpack(vector.data() + closest * n));
       double const norm = norm_frob(x);
       if (!(norm > 1E-8 && std::isfinite(norm)))
          continue;
       x *= 1. / norm;
       auto const y = transfer(x);
-      Complex const lambda = eigen[0] - 2.;
+      Complex const lambda = eigen[closest] - 2.;
       double const residual = norm_frob(project(y) - lambda * x);
       if (!(residual <= 1E-11 && std::abs(lambda) <= 1. + 1E-11))
          continue;
       double const gap = std::abs(lambda - 1.);
-      if (gap > std::max(floor, 8 * residual))
+      // Only exclude +1 if the returned cluster reaches past the tie.
+      double const resolution = std::max(floor, 8 * residual);
+      if (gap > resolution && 3. - edge > resolution)
          return true;
       // Verify a second fixed direction on the original transfer, not
       // just a unit-modulus eigenvalue of the projected problem.

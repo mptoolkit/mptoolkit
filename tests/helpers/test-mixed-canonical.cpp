@@ -204,6 +204,18 @@ void test_scalar_fixed_point()
    psi.push_back(site);
    expect_degenerate(psi, q);
 
+   // The diagonal projectors are fixed. The off-diagonals have phases
+   // exp(+-i angle) whose real parts can round to exactly one.
+   for (double angle : {2E-8, 1E-8, 5E-9, 1E-9})
+   {
+      auto phased = markov(0., 0., 0., 1.);
+      auto a = phased.get_front();
+      a[0](0,0)(1,1) = std::polar(1., angle);
+      a[3] *= 0.;
+      phased.set_front(a);
+      expect_degenerate(phased, q);
+   }
+
    // The symmetric Markov chain has eigenvalues 1, 1-gap, 0, 0.
    auto slow = markov(std::sqrt(0.5), 1E-8, 0., 1.);
    auto resolved = mixed_canonicalize(slow, q);
