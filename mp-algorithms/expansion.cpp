@@ -221,18 +221,26 @@ exclude(std::map<T, int> x, std::map<T, int> const& y)
    return x;
 }
 
-// Get a basis for use in the randomized SVD, selecting ExtraStates*RangeFindingOverhead states out of the available states.
-// The quantum number sectors for the singular vectors are chosen according to the relative number of states in
-// KeptStateDimension, with at least ExtraStatesPerSector states in each available quantum number sector.
-// NumAvailablePerSector is the total size of the space; we exclude the KeptStateDimension before allocating states.
-// That is, the number of states allocated to some quantum number sector q is no larger than
-// NumAvailablePerSector[q] - KeptStateDimension[q]
-// Typically KeptStateDimension will be initialized as DimensionPerSector() of some basis of kept states.
-// On entry: X is a p x q matrix (typically = p m*d, q = w*m)
-// On exit: Result' is a VectorBasis of size ExtraStates + additional states per sector
+// Allocate samples in the complement of the kept output basis. Post-expansion
+// also supplies the input basis of the Hamiltonian action.
 VectorBasis
-MakeExpansionBasis(QuantumNumbers::SymmetryList const& SL, std::map<QuantumNumbers::QuantumNumber, int> NumAvailablePerSector, std::map<QuantumNumber, int> const& KeptStateDimension, int ExtraStates, int ExtraStatesPerSector, OversamplingInfo const& Oversampling)
+MakeExpansionBasis(QuantumNumbers::SymmetryList const& SL,
+                   std::map<QuantumNumber, int> NumAvailablePerSector,
+                   std::map<QuantumNumber, int> const& KeptStateDimension,
+                   int ExtraStates, int ExtraStatesPerSector, OversamplingInfo const& Oversampling,
+                   VectorBasis const* InputBasis = nullptr)
 {
+   NumAvailablePerSector = exclude(NumAvailablePerSector, KeptStateDimension);
+   if (InputBasis)
+   {
+      // For a p x q block, projecting out k kept output vectors leaves
+      // capacity min(p-k, q). The projection does not consume input columns.
+      auto InputSize = DimensionPerSector(*InputBasis);
+      for (auto& [Sector, Count] : NumAvailablePerSector)
+         Count = std::min(Count, InputSize[Sector]);
+      std::erase_if(NumAvailablePerSector, [](auto const& Entry) { return Entry.second == 0; });
+   }
+
    std::map<QuantumNumbers::QuantumNumber, int> Weights;
    for (auto n : NumAvailablePerSector)
    {
@@ -247,7 +255,6 @@ MakeExpansionBasis(QuantumNumbers::SymmetryList const& SL, std::map<QuantumNumbe
             Weights[n.first] = 1;
       }
    }
-   NumAvailablePerSector = exclude(NumAvailablePerSector, KeptStateDimension);
    auto NumExtraPerSector = DistributeStates(Weights, NumAvailablePerSector, ExtraStates, ExtraStatesPerSector+Oversampling.ExtraPerSector);
 
    // Now that we have the distribution, apply the over-sampling
@@ -404,7 +411,9 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       if (Algo == PostExpansionAlgorithm::RangeFinding)
          Oversampling = OversamplingInfo();  // Don't oversample in the rangefinding algorithm
 
-      VectorBasis EBasis = MakeExpansionBasis(VKeep.GetSymmetryList(), RankPerSector(VKeep.Basis2(), RBasis), DimensionPerSector(VKeep.Basis1()), ExtraStates, ExtraStatesPerSector, Oversampling);
+      VectorBasis EBasis = MakeExpansionBasis(VKeep.GetSymmetryList(), DimensionPerSector(VKeep.Basis2()),
+                                             DimensionPerSector(VKeep.Basis1()), ExtraStates,
+                                             ExtraStatesPerSector, Oversampling, &RBasis);
 
       // Construct the gaussian random embedding matrix
       MatrixOperator M = MakeRandomMatrixOperator(EBasis, RBasis);
@@ -568,7 +577,9 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       if (Algo == PostExpansionAlgorithm::RangeFinding)
          Oversampling = OversamplingInfo();  // Don't oversample in the rangefinding algorithm
 
-      VectorBasis EBasis = MakeExpansionBasis(UKeep.GetSymmetryList(), RankPerSector(UKeep.Basis1(), RBasis), DimensionPerSector(UKeep.Basis2()), ExtraStates, ExtraStatesPerSector, Oversampling);
+      VectorBasis EBasis = MakeExpansionBasis(UKeep.GetSymmetryList(), DimensionPerSector(UKeep.Basis1()),
+                                             DimensionPerSector(UKeep.Basis2()), ExtraStates,
+                                             ExtraStatesPerSector, Oversampling, &RBasis);
 
       // Construct the gaussian random embedding matrix
       MatrixOperator M = MakeRandomMatrixOperator(EBasis, RBasis);
