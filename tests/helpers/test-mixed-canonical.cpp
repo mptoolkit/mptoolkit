@@ -164,10 +164,65 @@ void test_scaled_cell()
            std::abs(result.Left.log_amplitude()) < 1E-12, "Scaled QR/LQ cell changed");
 }
 
+struct RestoreCerr
+{
+   std::streambuf* previous;
+   ~RestoreCerr() { std::cerr.rdbuf(previous); }
+};
+
+void expect_degenerate(LinearWavefunction const& psi, QuantumNumber const& q,
+                       MixedCanonicalOptions const& options = {})
+{
+   try
+   {
+      mixed_canonicalize(psi, q, options);
+   }
+   catch (DegenerateScalarFixedPoint const&)
+   {
+      return;
+   }
+   throw std::runtime_error("Accepted a second scalar +1");
+}
+
+void test_scalar_fixed_point()
+{
+   std::ostringstream warning;
+   RestoreCerr restore{std::cerr.rdbuf(warning.rdbuf())};
+   // The two off-diagonal transitions exchange the virtual basis states.
+   // The other scalar eigenvalue is -1. Doubling the cell gives two +1's.
+   auto psi = markov(0., 0., 0., 1.);
+   QuantumNumber q(psi.GetSymmetryList());
+   auto site = psi.get_front();
+   for (int i = 0; i < 4; ++i)
+      site[i](0,0) = Block(2, 2, 0.);
+   site[1](0,0)(0,1) = 1.;
+   site[2](0,0)(1,0) = 1.;
+   psi.set_front(site);
+   auto periodic = mixed_canonicalize(psi, q);
+   require(periodic.Converged && periodic.Left.Basis1().dim(0) == 2,
+           "A scalar -1 was treated as a second +1");
+   psi.push_back(site);
+   expect_degenerate(psi, q);
+
+   // The symmetric Markov chain has eigenvalues 1, 1-gap, 0, 0.
+   auto slow = markov(std::sqrt(0.5), 1E-8, 0., 1.);
+   auto resolved = mixed_canonicalize(slow, q);
+   require(resolved.Converged && resolved.Left.Basis1().dim(0) == 2,
+           "A small resolved scalar gap was treated as degeneracy");
+   check_scalar_fixed_point(resolved.Left);
+   require(warning.str().empty(), "Inconclusive check on a resolved scalar spectrum");
+
+   // At the precision floor the nonzero transition amplitudes contradict
+   // the apparent second fixed point. Report uncertainty and keep the state.
+   auto unresolved = mixed_canonicalize(markov(std::sqrt(0.5), 1E-15, 0., 1.), q);
+   require(unresolved.Converged &&
+           warning.str().find("could not verify uniqueness") != std::string::npos,
+           "An inconclusive scalar check must warn and allow saving");
+}
+
 void test_right_boundary()
 {
-   // Two orthogonal product branches with equal growth admit every
-   // mixture. Reapplying the identity must preserve an existing choice.
+   // Equal-growth branches are ambiguous, even with a supplied split.
    auto psi = markov(0., 0., 0., 1.);
    QuantumNumber q(psi.GetSymmetryList());
    RealDiagonalOperator D = RealDiagonalOperator::make_identity(psi.Basis2());
@@ -175,12 +230,18 @@ void test_right_boundary()
    D(0,0)(1,1) = 0.8;
    MixedCanonicalOptions options;
    options.RightBoundary = D;
-   auto pair = mixed_canonicalize(psi, q, options);
-   require(pair.Converged, "Equal branches did not converge");
-   MatrixOperator C = pair.Left.lambda_r();
-   require(std::abs(norm_frob(pair.Left[0][0] * C) - 0.6) < 1E-13 &&
-           std::abs(norm_frob(pair.Left[0][3] * C) - 0.8) < 1E-13,
-           "Mixed canonicalization changed the boundary weights");
+   expect_degenerate(psi, q, options);
+   auto tiny = D;
+   tiny(0,0)(0,0) = 1.;
+   tiny(0,0)(1,1) = 5E-13;
+   MixedCanonicalOptions weak;
+   weak.RightBoundary = tiny;
+   expect_degenerate(psi, q, weak);  // branch weight 2.5e-25
+   tiny(0,0)(1,1) = 0.;
+   weak.RightBoundary = tiny;
+   auto one = mixed_canonicalize(psi, q, weak);
+   require(one.Converged && one.Left.Basis1().dim(0) == 1,
+           "A discarded branch was counted on the final support");
 
    // A small splitting is enough to select one branch in the infinite
    // system, even when consecutive residuals round to the same value.
@@ -247,8 +308,7 @@ void test_gauge_fallback()
       LinearAlgebra::WhichEigenvalues::LargestReal, x.data(), 1E-13, &v, 32, false, 0, 2);
    require(v.empty() && eigen.size() == 0, "Breakdown produced a spurious gauge vector");
 
-   // Eight independent product branches. A compatible diagonal boundary
-   // must survive even on a cut large enough to use the mixed eigensolver.
+   // Eight independent branches on a cut large enough to use ARPACK.
    SymmetryList sym("Null:Null");
    QuantumNumber q(sym);
    constexpr int m = 8;
@@ -269,11 +329,7 @@ void test_gauge_fallback()
    psi.push_back(site);
    MixedCanonicalOptions opts;
    opts.RightBoundary = D;
-   auto pair = mixed_canonicalize(psi, q, opts);
-   require(pair.Converged && pair.GaugeSolves == 0, "Compatible degenerate cut was re-solved");
-   for (int i = 0; i < m; ++i)
-      require(std::abs(norm_frob(pair.Left[0][i] * pair.Left.lambda_r()) - D(0,0)(i,i)) < 1E-13,
-              "Lost a degenerate branch weight");
+   expect_degenerate(psi, q, opts);
 
    // The proposed split now lives entirely in a losing sector. It has
    // zero closure defect, but disagrees with the other side's growth.
@@ -431,11 +487,7 @@ void test_sweep_limit()
       std::ostringstream warning;
       MixedCanonicalResult result;
       {
-         struct RestoreCerr
-         {
-            std::streambuf* previous;
-            ~RestoreCerr() { std::cerr.rdbuf(previous); }
-         } restore{std::cerr.rdbuf(warning.rdbuf())};
+         RestoreCerr restore{std::cerr.rdbuf(warning.rdbuf())};
          result = mixed_canonicalize(psi, q, opts);
       }
       require(!result.Converged && result.StoredInput && result.Sweeps == 1,
@@ -541,6 +593,7 @@ int main()
       test_neutral();
       test_dense_cell();
       test_scaled_cell();
+      test_scalar_fixed_point();
       test_right_boundary();
       test_gauge_fallback();
       test_hidden_dominant_block();

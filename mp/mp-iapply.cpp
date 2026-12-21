@@ -98,6 +98,7 @@ int main(int argc, char** argv)
          std::cerr << "This tool calculates the action of an operator on an iMPS.\n";
          std::cerr << "The operator must be of the ProductMPO form.\n";
          std::cerr << "Mixed canonicalization assumes a simple dominant transfer fixed point.\n"
+                   << "A confirmed second scalar +1 on the retained support prevents saving.\n"
                    << "Use --assume-orthogonal to skip the sweep if the operator is unitary\n"
                    << "and has one-dimensional, invariant cell boundaries (see mp-show-operator).\n";
 
@@ -169,6 +170,10 @@ int main(int argc, char** argv)
          {
             Result = mixed_canonicalize(PsiL, QShift, Options);
          }
+         catch (DegenerateScalarFixedPoint const&)
+         {
+            throw;
+         }
          catch (std::runtime_error const& e)
          {
             throw std::runtime_error(std::string(e.what()) + ". Use --legacy-canonical to try density-matrix orthogonalization.");
@@ -213,6 +218,9 @@ int main(int argc, char** argv)
          if (PsiPtr->Attributes().count("Canonicalization"))
             PsiPtr.mutate()->Attributes()["Canonicalization"] = "Legacy";
       }
+
+      if (LegacyCanonical || AssumeOrthogonal)
+         check_scalar_fixed_point(PsiPtr->get<InfiniteWavefunctionLeft>());
 
       PsiPtr.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));
       PsiPtr.mutate()->SetDefaultAttributes();

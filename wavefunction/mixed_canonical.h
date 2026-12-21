@@ -24,6 +24,19 @@
 #include "infinitewavefunctionright.h"
 #include <limits>
 #include <optional>
+#include <stdexcept>
+
+// A second scalar fixed point makes the boundary state ambiguous. Callers
+// must not treat this as an ordinary failure to reach the sweep tolerance.
+struct DegenerateScalarFixedPoint : std::runtime_error
+{
+   using std::runtime_error::runtime_error;
+};
+
+// Check the full retained left-canonical cell, including its charge shift.
+// Throw DegenerateScalarFixedPoint for another scalar +1. A numerically
+// inconclusive measurement emits a warning and allows the caller to continue.
+void check_scalar_fixed_point(InfiniteWavefunctionLeft const& Psi);
 
 struct MixedCanonicalOptions
 {
@@ -71,6 +84,8 @@ struct MixedCanonicalResult
 
 // Experimental, for a nonzero iMPS with a simple dominant fixed point.
 // Both results carry the same per-cell log amplitude and Schmidt values.
+// A confirmed second scalar +1 on the final support throws
+// DegenerateScalarFixedPoint before either orientation is returned.
 // Warns and returns a recoverable pair if the residual checks fail.
 // Invalid input, a zero state and nonfinite results remain errors.
 MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi,

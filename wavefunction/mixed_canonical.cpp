@@ -25,6 +25,7 @@
 #include <cmath>
 #include <deque>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -1016,6 +1017,114 @@ void check_pair(StateComponent& A, StateComponent& B, MatrixOperator const& C0,
    result.MaxIsometryError = std::max({result.MaxIsometryError, l, r});
    result.MaxCentreError = std::max(result.MaxCentreError, e);
 }
+
+// On the final column isometries the normalized identity is known exactly
+// up to roundoff. Remove it in the scalar operator space. In a basis starting
+// with I the transfer is block upper triangular, so the compression to the
+// complement retains every other eigenvalue, including a repeated +1.
+// In particular this check never multiplies a small branch by its weight.
+bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
+{
+   using Complex = std::complex<double>;
+   auto const id = normalized(MatrixOperator::make_identity(sites.front().Basis1()));
+   auto project = [&](MatrixOperator x)
+   {
+      x -= inner_prod(id, x) * id;
+      return x;
+   };
+   auto transfer = [&](MatrixOperator x)
+   {
+      for (auto const& a : sites)
+         x = operator_prod(herm(a), x, a);
+      return delta_shift(x, q);
+   };
+   // Shift the complement by two so the artificial zero on I cannot
+   // win even if the only other mode is -1 or the complement is nilpotent.
+   auto shifted = [&](MatrixOperator x)
+   {
+      x = project(std::move(x));
+      return project(transfer(x)) + 2. * x;
+   };
+   ApplyToPackedOperator op(shifted, id);
+   int const n = op.pack_size();
+   if (n == 1)
+      return true;
+   if (n <= 0 || n > std::numeric_limits<int>::max() / 48)
+      return false;
+   double const defect = norm_frob(transfer(id) - id);
+   if (!(defect <= 1E-11))
+      return false;
+   double const floor = std::max(4 * defect, 128 * std::numeric_limits<double>::epsilon()
+                                             * std::sqrt(double(sites.size())));
+
+   // A start made from I or the Schmidt weights can miss a whole branch.
+   // Use a local generator so this diagnostic does not change DMRG seeds.
+   std::mt19937_64 rng(148);
+   std::normal_distribution<double> random;
+   std::vector<Complex> guess(n), vector;
+   for (int ncv : {24, 48})
+   {
+      for (auto& z : guess)
+         z = Complex(random(rng), random(rng));
+      op.pack(project(op.unpack(guess.data())), guess.data());
+      auto eigen = LinearAlgebra::DiagonalizeARPACK(
+         op, n, 1, LinearAlgebra::WhichEigenvalues::LargestReal,
+         guess.data(), 1E-14, &vector, ncv, false, 0, 256);
+      if (eigen.size() != 1 || vector.size() != guess.size())
+         continue;
+      auto x = project(op.unpack(vector.data()));
+      double const norm = norm_frob(x);
+      if (!(norm > 1E-8 && std::isfinite(norm)))
+         continue;
+      x *= 1. / norm;
+      auto const y = transfer(x);
+      Complex const lambda = eigen[0] - 2.;
+      double const residual = norm_frob(project(y) - lambda * x);
+      if (!(residual <= 1E-11 && std::abs(lambda) <= 1. + 1E-11))
+         continue;
+      double const gap = std::abs(lambda - 1.);
+      if (gap > std::max(floor, 8 * residual))
+         return true;
+      // Verify a second fixed direction on the original transfer, not
+      // just a unit-modulus eigenvalue of the projected problem.
+      if (gap > floor || !(norm_frob(y - x) <= floor))
+         continue;
+
+      // A fixed operator on faithful canonical support intertwines the
+      // site tensors. A tiny but resolved coupling can give a gap of the
+      // order of its square. Check the coupling in amplitude units too.
+      double mismatch = 0;
+      for (auto const& a : sites)
+      {
+         auto next = operator_prod(herm(a), x, a);
+         mismatch = std::hypot(mismatch, norm_frob(x * a - a * next));
+         x = std::move(next);
+      }
+      if (mismatch <= 1E-10)
+         throw DegenerateScalarFixedPoint(
+            "Degenerate principal iMPS transfer eigenvalue (second scalar +1 on the retained support). "
+            "Cannot save an ambiguous boundary state.");
+   }
+   return false;
+}
+
+void check_scalar_fixed_point(Sites const& sites, QuantumNumber const& q)
+{
+   if (!scalar_fixed_point_resolved(sites, q))
+      std::cerr << "WARNING: could not verify uniqueness of the scalar iMPS fixed point. "
+                   "Continuing with the supplied state.\n";
+}
+}
+
+void check_scalar_fixed_point(InfiniteWavefunctionLeft const& psi)
+{
+   if (psi.size() == 0)
+      throw std::invalid_argument("Expected a nonempty iMPS for the scalar fixed-point check");
+   Sites sites;
+   sites.reserve(psi.size());
+   for (int j = 0; j < psi.size(); ++j)
+      sites.push_back(psi[j]);
+   check_scalar_fixed_point(sites, psi.qshift());
 }
 
 // Store both orientations with the same Schmidt bases. Converting from
@@ -1043,6 +1152,7 @@ struct MixedCanonicalBuilder
    static MixedCanonicalResult recover(Sites const& raw, QuantumNumber const& q,
                                        MixedCanonicalResult result)
    {
+      check_scalar_fixed_point(raw, q);
       std::vector<Cut> cuts(raw.size()+1);
       for (std::size_t j = 0; j <= raw.size(); ++j)
       {
@@ -1160,6 +1270,7 @@ MixedCanonicalResult mixed_canonicalize(LinearWavefunction const& Psi, QuantumNu
                 << result.MaxSupportError << ", tolerance " << options.Tolerance << '\n';
       return MixedCanonicalBuilder::recover(raw, QShift, std::move(result));
    }
+   check_scalar_fixed_point(A, QShift);
    MixedCanonicalBuilder::store(result.Left, QShift, (logL+logR)/2, A, cuts);
    MixedCanonicalBuilder::store(result.Right, QShift, (logL+logR)/2, B, cuts);
    result.Converged = std::max({result.MixedResidual, result.MaxIsometryError,

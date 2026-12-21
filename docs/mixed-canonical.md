@@ -62,8 +62,9 @@ Schmidt matrix. For a left-canonical input, the left factor is proportional
 to the identity and the right factor is $\Lambda$. After a local change the
 old $\Lambda$ can still give a useful first iterate. Even a nearly closed
 factor is refined, since a small residual can hide a poorly resolved weak
-direction. For an identity acting on two orthogonal product branches,
-starting from $\Lambda$ can preserve their relative weights.
+direction. Even if the sweep preserves the relative weights of two
+orthogonal product branches, a second scalar fixed point on the final
+support prevents the single-state interface from returning that mixture.
 
 An all-zero seed contributes no information, so the solver restarts
 with a normalized identity. If the supplied factor has full support, it can continue from
@@ -71,8 +72,6 @@ its first image. The independently computed left growth rate checks that the
 two iterations agree. If the seed is annihilated, fails to close with
 deficient support or converges to a different growth rate, the solver
 retries with a normalized identity within the same sweep budget.
-This does not specify a general rule for choosing a state from a degenerate
-dominant subspace.
 
 ### Closing the cell in the density-matrix algorithm
 
@@ -356,6 +355,38 @@ combines all local defects and the shifted closure in quadrature.
 `MaxIsometryError` and `MaxCentreError` check both Gram identities and
 the local intertwining relation on the returned tensors.
 
+## Checking the scalar fixed point
+
+After support reduction and isometry repair, `mixed_canonicalize` checks
+the full retained left-canonical cell. Callers with an existing
+`InfiniteWavefunctionLeft` can use `check_scalar_fixed_point(psi)` directly.
+`mp-iapply` also checks the result of `--legacy-canonical` and
+`--assume-orthogonal` before saving.
+
+For left isometries $A_j$, propagate $X_j=\sum_s A_j^{s\dagger} X_{j-1} A_j^s$
+and close the cell with $T(X_0)=\Delta_Q(X_N)$. The scalar operator space
+contains the known fixed point $I$. With $P$ the orthogonal projection off
+$I$, the restriction of $PTP$ to its complement retains all the other
+eigenvalues of $T$. This follows by writing the transfer in block triangular
+form with $I$ first. The test gives each retained direction a chance to
+contribute even when its Schmidt weight is tiny.
+
+The search targets the largest real part of $PTP+2P$. The shift keeps
+the discarded direction below the spectrum on the complement. A scalar
+$-1$, a resolved gap below $+1$, and a $+1$ confined to another symmetry
+sector are all allowed. A candidate second $+1$ must satisfy the original
+fixed-point equation and the local relations $X_{j-1}A_j^s=A_j^s X_j$.
+The latter can resolve a small coupling even when its square is below
+the precision of the eigenvalue. The extra cell applications are separate
+from the gauge and growth counters.
+
+A confirmed second scalar $+1$ raises `DegenerateScalarFixedPoint`, derived
+from `std::runtime_error`. It bypasses the ordinary recovery path. The check
+does not choose a branch. If a second start with a larger Krylov space still
+leaves the spectrum unresolved, the check warns and allows saving. It also
+warns if the identity is too inaccurate a fixed point, as can happen on a
+raw cell returned for recovery. This warning leaves `Converged` unchanged.
+
 ## Recovering an unconverged state
 
 If a finite result misses the tolerance, the solver warns on standard error
@@ -402,9 +433,9 @@ Invalid input, a zero wavefunction and nonfinite results still raise exceptions.
   that site, even when the whole cell has unit amplitude. An inconclusive
   growth check warns and preserves the input. In this case try ordinary
   sweeps with `--max-gauge-updates 0`.
-* A degenerate dominant eigenspace needs a prescription for its boundary
-  state. This routine neither determines that prescription nor certifies
-  dominance. Sectors with smaller growth rates can disappear in the
+* The scalar check probes the retained support. It cannot recover a block
+  already discarded during canonicalization or certify dominance on the
+  original cell. Sectors with smaller growth rates can disappear in the
   thermodynamic limit, changing finite-ring amplitudes for such inputs.
 
 The [C++ regressions](../tests/helpers/test-mixed-canonical.cpp) cover
