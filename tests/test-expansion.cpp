@@ -69,6 +69,33 @@ void growth_test(bool Left, PostExpansionAlgorithm Algo, int MaxStates, int Targ
    require(norm_frob(Gram-MatrixOperator::make_identity(Basis)) < 1e-12,Name+" orthonormal expanded basis");
 }
 
+void single_channel_test(bool Left, PostExpansionAlgorithm Algo)
+{
+   // Projecting out |0> leaves two output directions. The one active
+   // MPO channel maps |0> to |1>, so exactly one extra state is available.
+   auto P = null_basis(3), B = null_basis(3);
+   VectorBasis V(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   StateComponent C(P,V,V), Env(B,V,V);
+   C[0] = MatrixOperator::make_identity(V);
+   for (int a = 0; a < 3; ++a) Env[a] = MatrixOperator::make_identity(V);
+   OperatorComponent H(P,B,B);
+   H(0,0) = H(2,2) = SimpleOperator::make_identity(P);
+   SimpleOperator X(P,P);
+   X(1,0) = X(0,1) = 1.;
+   H(1,1) = X;
+
+   auto Original = C;
+   TruncationInfo Info;
+   auto Lambda = Left
+      ? TruncateExpandBasis1(C,Env,H,Env,Algo,StatesInfo(1),{2,0},Info,{10,1.})
+      : TruncateExpandBasis2(C,Env,H,Env,Algo,StatesInfo(1),{2,0},Info,{10,1.});
+   auto Name = std::string(Left ? "left " : "right ")+Algo.Name()+" single channel";
+   require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,Name+" state accounting");
+   require(std::abs(norm_frob(C[1])-1.) < 1e-12,Name+" includes the channel direction");
+   require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,Name+" preserves the input");
+}
+
 void rsvd_residual_test(bool Left)
 {
    auto P = null_basis(4), B = null_basis(6);
@@ -227,6 +254,7 @@ void growth_tests()
       zero_mixing_test(Left);
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
       {
+         single_channel_test(Left,Algo);
          // DMRG supplies the current sweep target, subject to the available space.
          growth_test(Left,Algo,3,3,1,4);
          growth_test(Left,Algo,1,1,1,2);
