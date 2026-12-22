@@ -293,6 +293,64 @@ void test_trial_factors()
    require(norm_frob(herm(M)*M - herm(B)*B) < Tol, "Wrong right singular subspace");
 }
 
+void shifted_fixed_points()
+{
+   // One physical charge per cell. The two virtual sectors close only
+   // after the shift and carry independent scalar fixed operators.
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1"), two(sym, "2");
+   VectorBasis left(sym), right(sym);
+   left.push_back(one, 1);
+   left.push_back(two, 1);
+   right.push_back(zero, 1);
+   right.push_back(one, 1);
+   BasisList local(one);
+   local.push_back(one);
+   StateComponent a(local, left, right);
+   a[0](0,0) = Block(1, 1, 1.);
+   a[1](1,1) = Block(1, 1, 1.);
+   LinearWavefunction psi(sym);
+   psi.push_back(a);
+   for (bool fromLeft : {false, true})
+   {
+      MixedCanonicalOptions opts;
+      auto& split = fromLeft ? opts.LeftSplit : opts.RightSplit;
+      auto const& bond = fromLeft ? left : right;
+      split.emplace(bond, bond);
+      (*split)(0,0) = Block(1, 1, 1.);
+      (*split)(1,1) = Block(1, 1, 5E-13);
+      try
+      {
+         mixed_canonicalize(psi, one, opts);
+      }
+      catch (DegenerateScalarFixedPoint const&)
+      {
+         continue;
+      }
+      throw std::runtime_error("Missed a shifted scalar fixed point with a tiny split weight");
+   }
+}
+
+void odd_fixed_point()
+{
+   // Kraus matrices sqrt(.65) I and sqrt(.35) X. The fixed X is odd.
+   // The second scalar eigenvalue is 0.30.
+   SymmetryList sym("P:Z2");
+   QuantumNumber even(sym), odd(sym, "-1");
+   VectorBasis bond(sym);
+   bond.push_back(even, 1);
+   bond.push_back(odd, 1);
+   BasisList local(even);
+   local.push_back(odd);
+   StateComponent a(local, bond, bond);
+   a[0](0,0) = a[0](1,1) = Block(1, 1, std::sqrt(0.65));
+   a[1](0,1) = a[1](1,0) = Block(1, 1, std::sqrt(0.35));
+   LinearWavefunction psi(sym);
+   psi.push_back(a);
+   auto l = check_cell(psi, even, 1.);
+   require(l.Basis1().size() == 2, "An odd fixed mode changed the support");
+}
+
 void spin_examples()
 {
    SymmetryList sym("S:SU(2)");
@@ -331,5 +389,7 @@ void test_mixed_symmetry()
    shifted_markov();
    shifted_growth();
    unreachable_sector();
+   shifted_fixed_points();
+   odd_fixed_point();
    spin_examples();
 }

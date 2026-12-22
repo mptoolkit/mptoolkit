@@ -632,6 +632,15 @@ target_sources(test-mixed-canonical PRIVATE tests/helpers/mixed-canonical-symmet
 add_test(NAME wavefunction.mixed-canonical COMMAND test-mixed-canonical)
 set_tests_properties(wavefunction.mixed-canonical PROPERTIES TIMEOUT 60)
 
+add_test(NAME wavefunction.iapply-degeneracy
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/iapply_degeneracy.py"
+          "$<TARGET_FILE:spinchain-u1>" "$<TARGET_FILE:mp-construct>" "$<TARGET_FILE:mp-iapply>"
+)
+set_tests_properties(wavefunction.iapply-degeneracy PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
 mptk_add_executable(test-local-fidelity tests/test-local-fidelity.cpp tests)
 add_test(NAME algorithms.local-fidelity COMMAND test-local-fidelity)
 set_tests_properties(algorithms.local-fidelity PROPERTIES TIMEOUT 30)

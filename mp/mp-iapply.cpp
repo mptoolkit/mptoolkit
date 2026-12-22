@@ -32,6 +32,7 @@
 #include "lattice/unitcell-parser.h"
 #include "lattice/infinite-parser.h"
 #include "common/statistics.h"
+#include <filesystem>
 #include <utility>
 
 namespace prog_opt = boost::program_options;
@@ -98,6 +99,7 @@ int main(int argc, char** argv)
          std::cerr << "This tool calculates the action of an operator on an iMPS.\n";
          std::cerr << "The operator must be of the ProductMPO form.\n";
          std::cerr << "Mixed canonicalization assumes a simple dominant transfer fixed point.\n"
+                   << "A confirmed second scalar +1 on the retained support prevents saving.\n"
                    << "Use --assume-orthogonal to skip the sweep if the operator is unitary\n"
                    << "and has one-dimensional, invariant cell boundaries (see mp-show-operator).\n";
 
@@ -120,11 +122,17 @@ int main(int argc, char** argv)
          std::cout << "Loading wavefunction..." << std::endl;
 
       pvalue_ptr<MPWavefunction> PsiPtr;
+      // Creating the destination heap truncates it immediately. Defer a
+      // forced replacement until the applied state has passed the checks.
+      bool const Replace = Force && InputFile != OutputFile && std::filesystem::exists(OutputFile);
       if (InputFile == OutputFile)
          PsiPtr = pheap::OpenPersistent(InputFile.c_str(), mp_pheap::CacheSize());
       else
       {
-         pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize(), false, Force);
+         if (Replace)
+            mp_pheap::InitializeTempPHeap();
+         else
+            pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize());
          PsiPtr = pheap::ImportHeap(InputFile);
       }
 
@@ -168,6 +176,10 @@ int main(int argc, char** argv)
          try
          {
             Result = mixed_canonicalize(PsiL, QShift, Options);
+         }
+         catch (DegenerateScalarFixedPoint const&)
+         {
+            throw;
          }
          catch (std::runtime_error const& e)
          {
@@ -214,13 +226,22 @@ int main(int argc, char** argv)
             PsiPtr.mutate()->Attributes()["Canonicalization"] = "Legacy";
       }
 
+      if (LegacyCanonical || AssumeOrthogonal)
+         check_scalar_fixed_point(PsiPtr->get<InfiniteWavefunctionLeft>());
+
       PsiPtr.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));
       PsiPtr.mutate()->SetDefaultAttributes();
 
+      if (Replace)
+      {
+         pheap::ExportHeap(OutputFile, PsiPtr);
+         pheap::Shutdown();
+      }
+      else
+         pheap::ShutdownPersistent(PsiPtr);
+
       if (Verbose > 0)
          std::cout << "Finished." << std::endl;
-
-      pheap::ShutdownPersistent(PsiPtr);
    }
    catch (prog_opt::error& e)
    {
