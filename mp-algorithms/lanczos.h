@@ -49,6 +49,7 @@
 #include <iostream>
 #include <cmath>
 #include <fstream>
+#include <limits>
 
 double const LanczosBetaTol = 1E-14;
 
@@ -85,10 +86,11 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
    // Near breakdown even small constraint violations get amplified by 1/Beta.
    ProjectResidual(w);
    Beta = norm_frob(w);
-   // Compare roundoff with the size of the recurrence coefficients.
-   // An absolute beta cutoff depends on the energy units.
-   double Scale = std::abs(SubH(0,0));
-   if (Beta <= LanczosBetaTol * Scale)
+   // Allow a few rounding errors in subtracting the initial Rayleigh
+   // quotient. A scalar operator can otherwise generate spurious directions.
+   double const Alpha0 = SubH(0,0);
+   double BetaThreshold = 4 * std::numeric_limits<double>::epsilon() * std::abs(Alpha0);
+   if (Beta <= BetaThreshold)
    {
       if (Verbose > 0)
          std::cerr << "lanczos: immediate return, invariant subspace found, Beta="
@@ -119,12 +121,16 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
       w -= x * v[i];
       ProjectResidual(w);
       Beta = norm_frob(w);
-      Scale = std::max({Scale, std::abs(SubH(i,i)), SubH(i,i-1)});
+
+      // Scale the relative cutoff by the recurrence for H - Alpha0 I.
+      // Only previously accepted betas contribute to this scale.
+      double const StepScale = std::max(std::abs(SubH(i,i) - Alpha0), SubH(i,i-1));
+      BetaThreshold = std::max(BetaThreshold, LanczosBetaTol * StepScale);
 
       // Check a prospective new vector before normalizing and multiplying it.
       // If the recurrence has lost orthogonality, recover any independent
       // direction and discard the component inside the existing Krylov space.
-      if (i+1 < Iterations && Beta > LanczosBetaTol * Scale &&
+      if (i+1 < Iterations && Beta > BetaThreshold &&
           std::abs(inner_prod(v[0], w)) > 1E-10 * Beta)
       {
          for (auto const& q : v)
@@ -132,7 +138,7 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
          ProjectResidual(w);
          Beta = norm_frob(w);
       }
-      bool const Invariant = Beta <= LanczosBetaTol * Scale;
+      bool const Invariant = Beta <= BetaThreshold;
 
       // solution of the tridiagonal subproblem
       LinearAlgebra::Matrix<double> M = SubH(LinearAlgebra::range(0,i+1),

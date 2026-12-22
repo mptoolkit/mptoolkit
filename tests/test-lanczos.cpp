@@ -91,6 +91,34 @@ void CheckReducedSite()
    if (!(Solver.LastIter() == 1 && std::abs(Energy-3.) < 1e-12 &&
          std::abs(norm_frob(D)-1.) < 1e-12))
       throw std::runtime_error("Incorrect one-dimensional site solve");
+
+   // A weak link to a level one unit below the current Ritz minimum
+   // must survive an identity shift. Encounter it on step one or two.
+   for (int n : {2, 3})
+   {
+      BasisList Local(Sym);
+      for (int i = 0; i < n; ++i)
+         Local.push_back(Q);
+      for (double Shift : {0., -128.})
+      {
+         SimpleOperator A(Local, Local);
+         for (int i = 0; i < n-1; ++i)
+            A(i,i) = Shift;
+         if (n == 3)
+            A(0,1) = A(1,0) = 1.;
+         A(n-2,n-1) = A(n-1,n-2) = 1e-12;
+         double const Ground = Shift - (n-1);
+         A(n-1,n-1) = Ground;
+         OperatorComponent Op(Local, Aux, Aux);
+         Op(0,0) = A;
+         StateComponent Guess(Local, Right, Right);
+         Guess[0] = I;
+         auto E = Solver.Solve(Guess, Env, Op, Env);
+         if (!(Solver.LastIter() == n && std::abs(E-Ground) < 1e-12 &&
+               std::abs(norm_frob(Guess[n-1])-1.) < 1e-12))
+            throw std::runtime_error("Lost a weakly coupled ground state after an energy shift");
+      }
+   }
 }
 }
 
@@ -110,6 +138,7 @@ int main()
       }
       CheckDiagonal({-1,2,5}, 3, 1., 1e9);
       CheckReducedSite();
+      CheckDiagonal({-1,1}, 2, 1., 1e14);
    }
    catch (std::exception const& e)
    {
