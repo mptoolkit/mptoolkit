@@ -1054,8 +1054,7 @@ bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
    double const defect = norm_frob(transfer(id) - id);
    if (!(defect <= 1E-11))
       return false;
-   double const floor = std::max(4 * defect, 128 * std::numeric_limits<double>::epsilon()
-                                             * std::sqrt(double(sites.size())));
+   double const roundoff = 128 * std::numeric_limits<double>::epsilon() * std::sqrt(double(sites.size()));
 
    // A start made from I or the Schmidt weights can miss a whole branch.
    // Use a local generator so this diagnostic does not change DMRG seeds.
@@ -1094,13 +1093,14 @@ bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
       if (!(residual <= 1E-11 && std::abs(lambda) <= 1. + 1E-11))
          continue;
       double const gap = std::abs(lambda - 1.);
-      // Only exclude +1 if the returned cluster reaches past the tie.
-      double const resolution = std::max(floor, 8 * residual);
+      // On a raw recovery cell the defect can measure a genuine coupling
+      // to I that projection removes. It limits the gap we can resolve,
+      // but must never relax the tests for confirming two fixed points.
+      double const resolution = std::max({roundoff, 4 * defect, 8 * residual});
       if (gap > resolution && 3. - edge > resolution)
          return true;
-      // Verify a second fixed direction on the original transfer, not
-      // just a unit-modulus eigenvalue of the projected problem.
-      if (gap > floor || !(norm_frob(y - x) <= floor))
+      // Both I and the candidate must be fixed by the original transfer.
+      if (defect > roundoff || gap > roundoff || !(norm_frob(y - x) <= roundoff))
          continue;
 
       // A fixed operator on faithful canonical support intertwines the
@@ -1113,7 +1113,7 @@ bool scalar_fixed_point_resolved(Sites const& sites, QuantumNumber const& q)
          mismatch = std::hypot(mismatch, norm_frob(x * a - a * next));
          x = std::move(next);
       }
-      if (mismatch <= 8 * floor)
+      if (mismatch <= 8 * roundoff)
          throw DegenerateScalarFixedPoint(
             "Degenerate principal iMPS transfer eigenvalue (second scalar +1 on the retained support). "
             "Cannot save an ambiguous boundary state.");

@@ -388,7 +388,11 @@ from `std::runtime_error`. It bypasses the ordinary recovery path. The check
 does not choose a branch. If a second start with a larger Krylov space still
 leaves the spectrum unresolved, the check warns and allows saving. It also
 warns if the identity is too inaccurate a fixed point, as can happen on a
-raw cell returned for recovery. This warning leaves `Converged` unchanged.
+raw cell returned for recovery. The identity defect limits how small a gap
+the projected solve can resolve. It never increases the tolerance for
+confirming degeneracy. Both the normalized identity and the candidate must
+satisfy the original fixed-point equation to roundoff. This warning leaves
+`Converged` unchanged.
 
 When `mp-iapply -f` would overwrite a separate existing destination, it
 uses a temporary heap during the calculation. A rejected state leaves

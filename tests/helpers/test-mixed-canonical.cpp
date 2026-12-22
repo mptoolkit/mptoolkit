@@ -238,6 +238,56 @@ void test_scalar_fixed_point()
            "A resolved local coupling was mistaken for an exact direct sum");
 }
 
+void test_scalar_recovery()
+{
+   // In the (I, Z) basis the diagonal entries are 1 +/- h^2 and
+   // the off-diagonals are g. Projecting off I hides the gap of
+   // approximately 2g even though all four matrix units occur.
+   constexpr double g = 8E-12, h = 1E-11;
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1"), minus(sym, "-1");
+   VectorBasis bond(sym);
+   bond.push_back(zero, 1);
+   bond.push_back(one, 1);
+   BasisList local(zero);
+   local.push_back(zero);
+   local.push_back(minus);
+   local.push_back(one);
+   StateComponent a(local, bond, bond);
+   a[0](0,0) = Block(1, 1, std::sqrt(1. + g));
+   a[1](1,1) = Block(1, 1, std::sqrt(1. - g));
+   a[2](0,1) = a[3](1,0) = Block(1, 1, h);
+   LinearWavefunction psi(sym);
+   psi.push_back(a);
+
+   std::ostringstream warning;
+   RestoreCerr restore{std::cerr.rdbuf(warning.rdbuf())};
+   MixedCanonicalOptions opts;
+   opts.MaxSweeps = 1;
+   auto saved = mixed_canonicalize(psi, zero, opts);
+   require(saved.StoredInput && !saved.Converged &&
+           norm_frob(saved.Left[0] - a) == 0. && norm_frob(saved.Right[0] - a) == 0.,
+           "Failed to preserve the injective cell at the sweep limit");
+   require(warning.str().find("could not verify uniqueness") != std::string::npos,
+           "Missing scalar uniqueness warning on a noncanonical input");
+
+   warning.str("");
+   auto resolved = mixed_canonicalize(psi, zero);
+   require(resolved.Converged && !resolved.StoredInput && warning.str().empty(),
+           "Failed to resolve the scalar gap after canonicalization");
+
+   // Force recovery by asking to discard both equal Schmidt values.
+   // The raw cell is now an exact direct sum and must still be rejected.
+   a[0](0,0) = a[1](1,1) = Block(1, 1, 1.);
+   a[2] *= 0.;
+   a[3] *= 0.;
+   psi.set_front(a);
+   opts.RankTolerance = 0.99;
+   expect_degenerate(psi, zero, opts);
+   require(warning.str().find("Rank cutoff") != std::string::npos,
+           "Direct sum did not exercise the recovery path");
+}
+
 void test_right_boundary()
 {
    // Equal-growth branches are ambiguous, even with a supplied split.
@@ -612,6 +662,7 @@ int main()
       test_dense_cell();
       test_scaled_cell();
       test_scalar_fixed_point();
+      test_scalar_recovery();
       test_right_boundary();
       test_gauge_fallback();
       test_hidden_dominant_block();
