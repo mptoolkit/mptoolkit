@@ -24,6 +24,9 @@
 #include "common/statistics.h"
 #include "wavefunction/operator_actions.h"
 #include "linearalgebra/arpack_wrapper.h"
+#include <limits>
+#include <optional>
+#include <stdexcept>
 
 // utility functions
 
@@ -319,11 +322,163 @@ get_transfer_eigenpair(LinearWavefunction const& Psi1, LinearWavefunction const&
    return get_transfer_eigenpair(Psi1, Psi2, QShift, QuantumNumbers::QuantumNumber(Psi1.GetSymmetryList()), tol, Verbose);
 }
 
+namespace
+{
+// Test the angle before dividing, independently of the scale of either
+// matrix. A small denominator can amplify even roundoff-sized errors.
+bool usable_pairing(MatrixOperator const& U, MatrixOperator const& V, complex Overlap)
+{
+   double const Scale = norm_frob(U) * norm_frob(V);
+   return Scale > 0 && std::isfinite(Scale) && std::isfinite(std::abs(Overlap))
+      && std::abs(Overlap) > std::sqrt(std::numeric_limits<double>::epsilon()) * Scale;
+}
+
+// For T(X) = lambda X, T^dagger(Y) = conj(lambda) Y and U = X + dX,
+// V = Y + dY, subtracting lambda leaves only
+// <dY, (T - lambda) dX> / <V, U>. All matrices must be at the same cut.
+std::optional<complex>
+transfer_quotient(MatrixOperator const& U, MatrixOperator const& TU, MatrixOperator const& V)
+{
+   auto const Overlap = inner_prod(V, U);
+   if (!usable_pairing(U, V, Overlap))
+      return std::nullopt;
+   complex const Value = inner_prod(V, TU) / Overlap;
+   if (!std::isfinite(std::abs(Value)))
+      return std::nullopt;
+   return Value;
+}
+
+constexpr double RetryTol = 1E-14;
+constexpr double MatchTol = 1E-10;
+
+// Keep the left solution and its transfer product for either an overlap
+// estimate or a converged pair. The ARPACK wrapper returns no product.
+struct OrdinaryTransfer
+{
+   OrdinaryTransfer(InfiniteWavefunctionLeft const& Psi1, InfiniteWavefunctionLeft const& Psi2,
+                    QuantumNumber const& q)
+      : Shift(Psi1.qshift()), Identity(ProductMPO::make_identity(ExtractLocalBasis(Psi1), q))
+   {
+      CHECK_EQUAL(Shift, Psi2.qshift());
+      std::tie(A, DA) = get_left_canonical(Psi1);
+      std::tie(B, DB) = get_left_canonical(Psi2);
+   }
+
+   bool solve_left(double tol, int Verbose, int TryIterations = 0)
+   {
+      auto [Eigen, Vector] = solve_left_transfer(A, B, Shift, Identity, nullptr, tol, Verbose, TryIterations);
+      if (Vector.is_null())
+         return false;
+      eLeft = Eigen;
+      Left = std::move(Vector);
+      // Move the left eigenmatrix to Basis2, the cut used by the right solve.
+      U = delta_shift(Left, adjoint(Shift));
+      TU = inject_left(Left, A, B);
+      Seed = DA * U * DB;
+      return true;
+   }
+
+   std::optional<complex> check_pair(complex eRight, MatrixOperator const& Right, double tol) const
+   {
+      // Keep the conjugate-mode test independent of the Arnoldi tolerance.
+      if (Right.is_null() || !(std::abs(eLeft - std::conj(eRight)) < MatchTol))
+         return std::nullopt;
+      // An accurate quotient alone does not certify either eigenmatrix.
+      // Allow for roundoff in reapplying T and using a common eigenvalue.
+      double const ResidualTol = std::max(1E-12, 10 * tol);
+      auto const Value = transfer_quotient(U, TU, Right);
+      if (!Value || !(norm_frob(TU - *Value * U) <= ResidualTol * norm_frob(U)))
+         return std::nullopt;
+      MatrixOperator const TV = delta_shift(inject_right(Right, A, B), adjoint(Shift));
+      if (!(norm_frob(TV - std::conj(*Value) * Right) <= ResidualTol * norm_frob(Right)))
+         return std::nullopt;
+      return Value;
+   }
+
+   std::optional<complex> try_seeded(MatrixOperator& Right, double tol, int Verbose) const
+   {
+      if (!usable_pairing(U, Seed, inner_prod(Seed, U)))
+         return std::nullopt;
+      // A supplied residual can miss the desired mode or lie in the null space.
+      complex eRight;
+      std::tie(eRight, Right) = solve_right_transfer(A, B, Shift, Identity, &Seed, tol, Verbose, TryMaxIterations);
+      return check_pair(eRight, Right, tol);
+   }
+
+   QuantumNumber Shift;
+   ProductMPO Identity;
+   LinearWavefunction A, B;
+   RealDiagonalOperator DA, DB;
+   complex eLeft;
+   MatrixOperator Left, U, TU, Seed;
+};
+}
+
+std::complex<double>
+get_transfer_overlap(InfiniteWavefunctionLeft const& Psi1, InfiniteWavefunctionLeft const& Psi2,
+                     QuantumNumber const& q, double tol, int Verbose)
+{
+   OrdinaryTransfer T(Psi1, Psi2, q);
+   double SolveTol = tol;
+   T.solve_left(SolveTol, Verbose);
+   for (;;)
+   {
+      auto const Value = transfer_quotient(T.U, T.TU, T.Seed);
+      if (!Value || std::abs(T.eLeft) < std::sqrt(std::numeric_limits<double>::epsilon()))
+         return T.eLeft;
+      // Reapplying T introduces roundoff even for a converged matrix.
+      // Use the default solve accuracy as a floor on the relative test.
+      double const Correction = std::abs(*Value - T.eLeft);
+      if (Correction <= std::max(tol, RetryTol) * std::abs(T.eLeft))
+         return *Value;
+
+      // When the discrepancy is small enough for the mode-matching test,
+      // try the seeded adjoint before rerunning the left solve. A cluster
+      // may give a tiny residual even for a poorly resolved eigenvalue.
+      if (Correction < MatchTol)
+      {
+         if (Verbose)
+            std::cerr << "Checking mixed transfer with the adjoint eigenmatrix\n";
+         MatrixOperator Right;
+         if (auto Refined = T.try_seeded(Right, SolveTol, Verbose))
+            return *Refined;
+      }
+      if (!(SolveTol > RetryTol))
+         return T.eLeft;
+      SolveTol = RetryTol;
+      if (Verbose)
+         std::cerr << "Retrying mixed transfer at tolerance " << SolveTol << '\n';
+      if (!T.solve_left(SolveTol, Verbose, TryMaxIterations))
+         return T.eLeft;
+   }
+}
+
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
 get_transfer_eigenpair(InfiniteWavefunctionLeft const& Psi1, InfiniteWavefunctionLeft const& Psi2,
                        QuantumNumber const& q, double tol, int Verbose)
 {
-   return get_transfer_eigenpair(get_left_canonical(Psi1).first, get_left_canonical(Psi2).first, Psi1.qshift(), ProductMPO::make_identity(ExtractLocalBasis(Psi1), q), tol, Verbose);
+   OrdinaryTransfer T(Psi1, Psi2, q);
+   for (;;)
+   {
+      T.solve_left(tol, Verbose);
+      MatrixOperator Right;
+      auto Value = T.try_seeded(Right, tol, Verbose);
+      if (!Value)
+      {
+         complex eRight;
+         std::tie(eRight, Right) = get_right_transfer_eigenvector(T.A, T.B, T.Shift, T.Identity, tol, Verbose);
+         Value = T.check_pair(eRight, Right, tol);
+      }
+      if (Value)
+      {
+         Right *= 1.0 / norm_frob(Right);
+         T.Left *= 1.0 / inner_prod(Right, T.U);
+         return std::make_tuple(*Value, T.Left, Right);
+      }
+      if (!(tol > RetryTol))
+         throw std::runtime_error("Could not match mixed transfer eigenvectors with small residuals");
+      tol = RetryTol;
+   }
 }
 
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>

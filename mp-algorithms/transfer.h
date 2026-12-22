@@ -108,6 +108,23 @@ get_transfer_eigenpair(LinearWavefunction const& Psi1, LinearWavefunction const&
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
 get_transfer_eigenpair(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, double tol = 1E-14, int Verbose = 0);
 
+// Dominant ordinary overlap in sector q, without the log amplitudes.
+// Both left-canonical states must have the same cell length and shift.
+// The Schmidt-weighted estimate needs one extra transfer application.
+// A correction larger than max(tol, 1E-14) relative to the Ritz value
+// triggers an adjoint check or a tighter retry. A failed optional solve
+// or an unusable pairing leaves the last successful Ritz value intact.
+std::complex<double>
+get_transfer_overlap(InfiniteWavefunctionLeft const& Psi1, InfiniteWavefunctionLeft const& Psi2,
+                     QuantumNumber const& q, double tol = 1E-14, int Verbose = 0);
+
+// Ordinary overlap of left-canonical states with equal cell length and shift.
+// At the right cut the candidate adjoint fixed point is DA * U * DB,
+// where U is the left eigenmatrix shifted back to Basis2. This gives D^2
+// for identical states with U = I and carries a unitary change of gauge
+// on the Schmidt support. For distinct states it is only an initial guess.
+// Both residuals are checked independently of the two-sided quotient.
+// The returned matrices use the same cuts and normalization as above.
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
 get_transfer_eigenpair(InfiniteWavefunctionLeft const& Psi1, InfiniteWavefunctionLeft const& Psi2,
                        QuantumNumber const& q,

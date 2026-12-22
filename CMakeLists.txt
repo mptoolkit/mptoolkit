@@ -627,6 +627,10 @@ target_sources(test-trace-distance PRIVATE tests/helpers/trace-distance-finite.c
 add_test(NAME wavefunction.trace-distance COMMAND test-trace-distance)
 set_tests_properties(wavefunction.trace-distance PROPERTIES TIMEOUT 60)
 
+mptk_add_executable(test-weighted-transfer tests/helpers/test-weighted-transfer.cpp tests)
+add_test(NAME algorithms.weighted-transfer COMMAND test-weighted-transfer)
+set_tests_properties(algorithms.weighted-transfer PROPERTIES TIMEOUT 60)
+
 mptk_add_executable(test-mixed-canonical tests/helpers/test-mixed-canonical.cpp tests)
 target_sources(test-mixed-canonical PRIVATE tests/helpers/mixed-canonical-symmetry.cpp)
 add_test(NAME wavefunction.mixed-canonical COMMAND test-mixed-canonical)

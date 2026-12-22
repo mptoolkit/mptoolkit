@@ -20,6 +20,7 @@
 // ENDHEADER
 
 #include "wavefunction/mpwavefunction.h"
+#include "mp-algorithms/transfer.h"
 #include "mp/copyright.h"
 #include <boost/program_options.hpp>
 #include "common/environment.h"
@@ -460,7 +461,10 @@ int main(int argc, char** argv)
          if (Verbose >= 2)
             std::cerr << "Evaluating sector " << (*I) << '\n';
          std::vector<std::complex<double>> Eigen;
-         std::tie(Eigen, std::ignore) = overlap(Psi1, StringOp, Psi2, NumEigen, *I, false, Tol, Verbose);
+         if (NumEigen == 1 && !vm.count("string") && Psi1.qshift() == Psi2.qshift())
+            Eigen.push_back(get_transfer_overlap(Psi1, Psi2, *I, Tol, Verbose));
+         else
+            std::tie(Eigen, std::ignore) = overlap(Psi1, StringOp, Psi2, NumEigen, *I, false, Tol, Verbose);
          while (PadZero && Eigen.size() < NumEigen)  // pad the eigenvalues to NumEigen, if requested
          {
             Eigen.push_back({0.0, 0.0});
