@@ -113,6 +113,45 @@ void test_cyclic_shift()
    check(trace_distance(repeat(a, 2), b, 1), std::sqrt(0.4));
 }
 
+// Kraus matrices I/sqrt(2), X/sqrt(2), t Z, with a common normalization.
+// The last term splits the two leading sector eigenvalues below roundoff.
+InfiniteWavefunctionLeft parity_pair(double t)
+{
+   SymmetryList sym("P:Z2");
+   QuantumNumber even(sym), odd(sym, "-1");
+   BasisList local(sym);
+   local.push_back(even);
+   local.push_back(odd);
+   local.push_back(even);
+   VectorBasis bond(sym);
+   bond.push_back(even, 1);
+   bond.push_back(odd, 1);
+   StateComponent A(local, bond, bond);
+   double const scale = 1. / std::hypot(1., t);
+   A[0](0,0) = A[0](1,1) = Block(1, 1, scale / std::sqrt(2.));
+   A[1](0,1) = A[1](1,0) = Block(1, 1, scale / std::sqrt(2.));
+   A[2](0,0) = Block(1, 1, scale * t);
+   A[2](1,1) = Block(1, 1, -scale * t);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda *= 1. / std::sqrt(2.);
+   return one_site(A, even, lambda);
+}
+
+void test_close_sectors()
+{
+   // For t and u, the sector distances are |t +/- u| divided by
+   // hypot(1,t) hypot(1,u). Reversing u exchanges the winning sector.
+   double const t = 1E-9;
+   auto a = parity_pair(t);
+   for (double sign : {1., -1.})
+   {
+      check(trace_distance(a, parity_pair(sign*t)), 0.);
+      auto b = parity_pair(sign*2*t);
+      check(trace_distance(a, b), t);
+      check(trace_distance(b, a, 4), 2*t);
+   }
+}
+
 // Z_3 distinguishes the charge on the ket from its dual.
 InfiniteWavefunctionLeft clock_product(char const* charge)
 {
@@ -163,6 +202,7 @@ void test_infinite_distance()
    check(trace_distance(half, one), 1. / std::sqrt(3.));
    check(trace_distance(one, half), 1. / std::sqrt(3.));
    test_cyclic_shift();
+   test_close_sectors();
    check(trace_distance(clock_product("1"), clock_product("1")), 0.);
    check(trace_distance(clock_product("0"), clock_product("1")), 0.);
    check(trace_distance(clock_product("1"), clock_product("0")), 0.);

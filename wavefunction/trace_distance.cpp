@@ -27,7 +27,6 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
-#include <utility>
 
 namespace
 {
@@ -94,7 +93,7 @@ double site_residual_sq(StateComponent const& A, StateComponent const& B,
 // The squared norms telescope to (1 - |lambda|^2) ||X_0 C_0||^2 once
 // delta_shift(X_end, QShift) = lambda X_0 closes the mixed eigenvector.
 double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator const& X0,
-                        std::complex<double> Lambda, double Tol)
+                        std::complex<double> Lambda, double Threshold)
 {
    MatrixOperator X = X0;
    double const Weight = norm_frob_sq(X * B.lambda_l());
@@ -111,7 +110,6 @@ double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator con
    }
    double const Error = norm_frob(delta_shift(X, A.qshift()) - Lambda * X0);
    double const DistanceSq = Sum / Weight;
-   double const Threshold = std::max(1E-10, 10 * Tol);
    if (!std::isfinite(Error) || Error > Threshold * norm_frob(X0))
       throw std::runtime_error("Mixed transfer eigenvector failed the unit-cell closure check");
    if (!(DistanceSq >= 0 && DistanceSq < 1) || std::abs(DistanceSq + std::norm(Lambda) - 1) > Threshold)
@@ -167,29 +165,33 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSi
    auto const AL = get_left_canonical(A).first;
    auto const BL = get_left_canonical(B).first;
    auto const Basis = ExtractLocalBasis(BL);
-   std::complex<double> Lambda = 0;
-   MatrixOperator X;
+   double const Threshold = std::max(1E-10, 10 * Tol);
+   double MaxMagnitude = 0;
+   double MinDistanceSq = 1;
    for (auto const& q : Sectors)
    {
       auto StringOp = ProductMPO::make_identity(Basis, q);
       auto [Value, Vector] = get_left_transfer_eigenvector(AL, BL, A.qshift(), StringOp, Tol);
-      if (!std::isfinite(std::abs(Value)))
+      double const Magnitude = std::abs(Value);
+      if (!std::isfinite(Magnitude))
          throw std::runtime_error("Nonfinite mixed transfer eigenvalue");
-      if (std::abs(Value) > std::abs(Lambda))
-      {
-         Lambda = Value;
-         X = std::move(Vector);
-      }
+      MaxMagnitude = std::max(MaxMagnitude, Magnitude);
+
+      // Near unity the raw magnitudes can tie or even reverse order.
+      // Compare squared residuals for every sector that could still win
+      // within the eigenvalue consistency check in cell_residual_sq.
+      if (Magnitude >= 0.5 && std::norm(Value) + Threshold >= 1 - MinDistanceSq)
+         MinDistanceSq = std::min(MinDistanceSq, cell_residual_sq(A, B, Vector, Value, Threshold));
    }
-   if (std::abs(Lambda) == 0)
+   if (MaxMagnitude == 0)
       return 1;
 
-   // Lambda spans the full transfer cell, including any extra repetitions
+   // The eigenvalues span the full transfer cell, including any extra repetitions
    // needed to close a cyclic shift. Rescale the log fidelity squared before
    // computing the distance, preserving precision at either end of [0,1].
    double const Scale = double(UnitCellSize ? UnitCellSize : Length) / A.size();
-   double const LogFidelitySq = std::abs(Lambda) < 0.5
-      ? 2 * std::log(std::abs(Lambda))
-      : std::log1p(-cell_residual_sq(A, B, X, Lambda, Tol));
+   double const LogFidelitySq = MaxMagnitude < 0.5
+      ? 2 * std::log(MaxMagnitude)
+      : std::log1p(-MinDistanceSq);
    return std::sqrt(-std::expm1(Scale * LogFidelitySq));
 }

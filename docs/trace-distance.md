@@ -86,8 +86,10 @@ $$
 \frac{\sum_{j,s}\|R_j^s C_j\|_F^2}{\|X_0 C_0\|_F^2}.
 $$
 
-Near unit fidelity the tool evaluates this sum directly. For a small
-overlap it uses the eigenvalue magnitude so the per-site result retains
+Near unit fidelity the tool compares these sums across competing sectors.
+Two eigenvalue magnitudes can both round to one even when their residuals
+resolve different distances. For a small overlap the tool uses the
+eigenvalue magnitude so the per-site result retains
 precision even when the cell distance rounds to one. If the transfer
 eigenvalue itself underflows to zero, the result is one for every $N$.
 
