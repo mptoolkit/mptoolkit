@@ -22,6 +22,7 @@
 #include "pheap/pheap.h"
 #include <iostream>
 #include "mp/copyright.h"
+#include "mp/finite-reflection.h"
 #include "common/environment.h"
 #include "tensor/wigner_eckart.h"
 #include "tensor/regularize.h"
@@ -31,30 +32,20 @@
 
 namespace prog_opt = boost::program_options;
 
-// functor to use the visitor pattern with wavefunction types
-struct ApplyReflect
-{
-   template <typename T>
-   void operator()(T& Psi) const
-   {
-      inplace_reflect(Psi);
-   }
-
-   SymmetryList FinalSL;
-};
-
 int main(int argc, char** argv)
 {
    try
    {
       bool Force = false;
-      std::string SList;
+      std::string LatticeFile;
       std::string InputFile;
       std::string OutputFile;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()
          ("help", "show this help message")
+         ("lattice,l", prog_opt::value(&LatticeFile),
+          "apply local R operators from this lattice (finite states only)")
          ("force,f", prog_opt::bool_switch(&Force),
           "overwrite the output file, if it exists")
          ;
@@ -82,13 +73,13 @@ int main(int argc, char** argv)
          print_copyright(std::cerr, "tools", basename(argv[0]));
          std::cerr << "usage: " << basename(argv[0]) << " [options] <input-psi> [output-psi]\n";
          std::cerr << desc << '\n';
-         std::cerr << "Spatial reflection of a wavefunction.\n";
+         std::cerr << FiniteReflection::Help;
          return 1;
       }
 
       pvalue_ptr<MPWavefunction> Psi;
 
-      if (OutputFile.empty())
+      if (OutputFile.empty() || OutputFile == InputFile)
       {
          // re-use the input file as the output file
          Psi = pheap::OpenPersistent(InputFile, mp_pheap::CacheSize());
@@ -101,7 +92,14 @@ int main(int argc, char** argv)
          Psi = pheap::ImportHeap(InputFile);
       }
 
-      std::visit(ApplyReflect(), Psi.mutate()->Wavefunction());
+      if (vm.count("lattice"))
+      {
+         if (!Psi->is<FiniteWavefunctionLeft>())
+            throw std::invalid_argument("--lattice is only supported for finite states");
+         FiniteReflection::WithLattice(Psi.mutate()->get<FiniteWavefunctionLeft>(), LatticeFile);
+      }
+      else
+         std::visit([](auto& State) { inplace_reflect(State); }, Psi.mutate()->Wavefunction());
 
       Psi.mutate()->AppendHistoryCommand(EscapeCommandline(argc, argv));
 
@@ -110,16 +108,19 @@ int main(int argc, char** argv)
    catch (prog_opt::error& e)
    {
       std::cerr << "Exception while processing command line options: " << e.what() << '\n';
+      pheap::Cleanup();
       return 1;
    }
    catch (std::exception& e)
    {
       std::cerr << "Exception: " << e.what() << '\n';
+      pheap::Cleanup();
       return 1;
    }
    catch (...)
    {
       std::cerr << "Unknown exception!\n";
+      pheap::Cleanup();
       return 1;
    }
 }

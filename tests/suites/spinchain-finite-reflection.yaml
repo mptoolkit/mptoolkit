@@ -1,0 +1,107 @@
+version: 0
+
+imports:
+  - ../recipes/mptoolkit-probes.yaml
+
+recipes:
+  reflected_real:
+    probe: mp-overlap --reflect --quiet --real {psi1} {psi2}
+    extract: last_float
+  reflected_with_lattice:
+    probe: mp-overlap --reflect --lattice {lattice} --quiet --real {psi1} {psi2}
+    extract: last_float
+
+fixtures:
+  su2:
+    run: spinchain-su2 -o lat
+    outputs: {lattice: lat}
+  hubbard:
+    run: hubbard-u1su2 -o lat
+    outputs: {lattice: lat}
+
+tests:
+  charged_reflection_preserves_complex_amplitude_in_place:
+    steps:
+      - run: spinchain-u1 -o lat
+        outputs: {lattice: lat}
+      - run: mp-construct -l lat --finite -o psi 0.5:0.5:-0.5
+        outputs: {state: psi}
+      - run: mp-construct -l lat --finite -o reversed -- -0.5:0.5:0.5
+        outputs: {reversed: reversed}
+      - run: mp-scale psi 3+4i
+      - run: mp-reflect psi
+    expect:
+      - overlap_real: {psi1: reversed, psi2: psi, approx: 3, abs: 1e-12}
+      - overlap_imag: {psi1: reversed, psi2: psi, approx: 4, abs: 1e-12}
+
+  singlet_is_odd_under_reflection:
+    use: su2
+    steps:
+      - run: mp-construct -l lat --finite -o singlet "(0)0.5(0.5)0.5(0)"
+        outputs: {state: singlet}
+    expect:
+      - reflected_real: {psi1: singlet, psi2: singlet, approx: -1, abs: 1e-12}
+
+  reflection_recouples_the_two_spin_half_doublets:
+    use: su2
+    steps:
+      # Couple the rightmost pair to spin zero or spin one. Each doublet
+      # from mp-construct has self-overlap four in the reduced basis.
+      - run: mp-construct -l lat --finite -o d0 "(0.5)0.5(0)0.5(0.5)0.5(0)"
+        outputs: {state: d0}
+      - run: mp-construct -l lat --finite -o d1 "(0.5)0.5(1)0.5(0.5)0.5(0)"
+        outputs: {other: d1}
+      - run: mp-scale d0 0.5
+      - run: mp-scale d1 0.5
+      - run: mp-reflect d0 reflected
+        outputs: {reflected: reflected}
+      - run: mp-reflect reflected twice
+        outputs: {twice: twice}
+    expect:
+      - overlap_real: {psi1: d0, psi2: reflected, approx: 0.5, abs: 1e-12}
+      - overlap_real: {psi1: d1, psi2: reflected, approx: -0.8660254037844386, abs: 1e-12}
+      - overlap_real: {psi1: d0, psi2: twice, approx: 1, abs: 1e-12}
+      - reflected_real: {psi1: d1, psi2: d1, approx: -0.5, abs: 1e-12}
+
+  reflection_transports_a_combined_charge_and_spin:
+    use: hubbard
+    steps:
+      - run: mp-construct -l lat --finite -o psi single:empty
+        outputs: {state: psi}
+      - run: mp-construct -l lat --finite -o reversed empty:single
+        outputs: {reversed: reversed}
+    expect:
+      - reflected_real: {psi1: reversed, psi2: psi, approx: 4, abs: 1e-12}
+      - reflected_real: {psi1: psi, psi2: psi, approx: 0, abs: 1e-12}
+      # R gives +1 on a single fermion, whereas parity would give -1.
+      - reflected_with_lattice: {lattice: lat, psi1: reversed, psi2: psi, approx: 4, abs: 1e-12}
+
+  local_reflection_changes_the_doublon_sign_only_on_request:
+    use: hubbard
+    steps:
+      - run: mp-construct -l lat --finite -o psi double:empty
+        outputs: {state: psi}
+      - run: mp-construct -l lat --finite -o reversed empty:double
+        outputs: {reversed: reversed}
+      - run: mp-reflect -l lat psi reflected
+        outputs: {reflected: reflected}
+      - run: mp-reflect --lattice lat reflected twice
+        outputs: {twice: twice}
+    expect:
+      # N = 2. Applying the global Fock-space phase here would cancel R.
+      - reflected_real: {psi1: reversed, psi2: psi, approx: 1, abs: 1e-12}
+      - reflected_with_lattice: {lattice: lat, psi1: reversed, psi2: psi, approx: -1, abs: 1e-12}
+      - overlap_real: {psi1: reversed, psi2: reflected, approx: -1, abs: 1e-12}
+      - overlap_real: {psi1: psi, psi2: twice, approx: 1, abs: 1e-12}
+
+  reflection_of_the_half_filled_hopping_ground_state:
+    use: hubbard
+    steps:
+      - run: mp-construct -l lat --finite -o psi "(2,0)single(1,0.5)single(0,0)"
+        outputs: {state: psi}
+      - run: mp-dmrg -w psi -H lat:H_t -m 10x4 --flush
+    expect:
+      # Equal weights of a spin singlet and a symmetric doublon-hole pair.
+      # Their plain overlaps cancel. With R both contribute negatively.
+      - reflected_real: {psi1: psi, psi2: psi, approx: 0, abs: 1e-12}
+      - reflected_with_lattice: {lattice: lat, psi1: psi, psi2: psi, approx: -1, abs: 1e-12}

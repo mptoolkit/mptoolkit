@@ -27,6 +27,7 @@
 #include "wavefunction/canonicalwavefunction.h"
 #include "wavefunction/linearwavefunction.h"
 #include "mpo/basic_finite_mpo.h"
+#include <vector>
 
 class AttributeList;
 
@@ -107,7 +108,12 @@ FiniteWavefunctionLeft& operator*=(FiniteWavefunctionLeft& psi, std::complex<dou
 
 FiniteWavefunctionLeft conj(FiniteWavefunctionLeft const& Psi);
 
+// Reverse the physical sites, preserving the total irrep and amplitude.
+// An optional cell of scalar, unitary local reflections acts in input
+// site order. Neither overload assumes a fermionic exchange convention.
 FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi);
+FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi,
+                               std::vector<SimpleOperator> const& LocalR);
 
 void inplace_reflect(FiniteWavefunctionLeft& Psi);
 
