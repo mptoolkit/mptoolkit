@@ -265,6 +265,19 @@ DecomposePerpendicularPartsRight(KMatrixPolyType const& C,
                                  double Tol,
                                  int Verbose);
 
+namespace TriangularSolve
+{
+   // A mask for column or row i can only contain an i -> i path if i
+   // survives at both ends of the cell. Otherwise classify the empty MPO
+   // as zero without copying and projecting Op. Other paths still feed C.
+   inline BasicFiniteMPO MaskedDiagonal(BasicTriangularMPO const& Op, int i, MPOMaskType const& Mask)
+   {
+      if (!Mask.front()[i] || !Mask.back()[i])
+         return {};
+      return Op(i, i);
+   }
+}
+
 // Solve the components for the case where the diagonal operator is zero
 KMatrixPolyType
 SolveZeroDiagonal(KMatrixPolyType const& C);

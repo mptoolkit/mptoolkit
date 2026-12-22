@@ -44,14 +44,15 @@ SolveMPO_EA_Left(std::vector<KMatrixPolyType>& EMatK, std::vector<KMatrixPolyTyp
          std::cerr << "Solving column " << (Col) << " of [0:" << (Dim-1) << "]" << std::endl;
 
       // Generate the next C matrices.
-      KMatrixPolyType C = ExpIK * inject_left_mask(EMatK, Psi1, QShift, Op.data(), Psi2, mask_column(Op, Col))[Col];
+      auto const Mask = mask_column(Op, Col);
+      KMatrixPolyType C = ExpIK * inject_left_mask(EMatK, Psi1, QShift, Op.data(), Psi2, Mask)[Col];
 
       // Add terms upper-triangular in the EA indices.
       if (!CTriK.empty())
          C += CTriK[Col];
 
       // Now do the classification, based on the properties of the diagonal operator.
-      BasicFiniteMPO Diag = Op(Col, Col);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Col, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())
@@ -194,14 +195,15 @@ SolveMPO_EA_Right(std::vector<KMatrixPolyType>& FMatK, std::vector<KMatrixPolyTy
          std::cerr << "Solving row " << (Row) << " of [0:" << (Dim-1) << "]" << std::endl;
 
       // Generate the next C matrices.
-      KMatrixPolyType C = ExpIK * inject_right_mask(FMatK, Psi1, QShift, Op.data(), Psi2, mask_row(Op, Row))[Row];
+      auto const Mask = mask_row(Op, Row);
+      KMatrixPolyType C = ExpIK * inject_right_mask(FMatK, Psi1, QShift, Op.data(), Psi2, Mask)[Row];
 
       // Add terms upper-triangular in the EA indices.
       if (!CTriK.empty())
          C += CTriK[Row];
 
       // Now do the classification, based on the properties of the diagonal operator.
-      BasicFiniteMPO Diag = Op(Row, Row);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Row, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())

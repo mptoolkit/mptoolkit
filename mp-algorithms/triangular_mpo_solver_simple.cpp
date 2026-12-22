@@ -76,12 +76,13 @@ SolveSimpleMPO_Left(std::vector<MatrixPolyType>& EMat,
       }
 
       // Generate the next C matrices, C(n) = sum_{j<Col} Op(j,Col) E_j(n)
-      MatrixPolyType C = inject_left_mask(EMat, Psi, QShift, Op.data(), Psi, mask_column(Op, Col))[Col];
+      auto const Mask = mask_column(Op, Col);
+      MatrixPolyType C = inject_left_mask(EMat, Psi, QShift, Op.data(), Psi, Mask)[Col];
 
       //TRACE(C);
 
       // Now do the classification, based on the properties of the diagonal operator
-      BasicFiniteMPO Diag = Op(Col, Col);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Col, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())
@@ -187,11 +188,12 @@ SolveSimpleMPO_Right(std::vector<MatrixPolyType>& FMat,
       }
 
       // Generate the next C matrices, C(n) = sum_{j<Col} Op(j,Col) E_j(n)
-      MatrixPolyType C = inject_right_mask(FMat, Psi, QShift, Op.data(), Psi, mask_row(Op, Row))[Row];
+      auto const Mask = mask_row(Op, Row);
+      MatrixPolyType C = inject_right_mask(FMat, Psi, QShift, Op.data(), Psi, Mask)[Row];
       //MatrixPolyType C = inject_right(FMat, Psi, QShift, Op.data(), Psi)[Row];
 
       // Now do the classification, based on the properties of the diagonal operator
-      BasicFiniteMPO Diag = Op(Row, Row);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Row, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())

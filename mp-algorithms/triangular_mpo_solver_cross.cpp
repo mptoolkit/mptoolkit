@@ -105,11 +105,12 @@ SolveMPO_Left_Cross(std::vector<KMatrixPolyType>& EMatK,
       }
 
       // Generate the next C matrices, C(n) = sum_{j<Col} Op(j,Col) E_j(n)
-      KMatrixPolyType C = inject_left_mask(EMatK, Psi1, QShift, Op.data(), Psi2, mask_column(Op, Col))[Col];
+      auto const Mask = mask_column(Op, Col);
+      KMatrixPolyType C = inject_left_mask(EMatK, Psi1, QShift, Op.data(), Psi2, Mask)[Col];
       //ScalePoly(C, Scale);
 
       // Now do the classification, based on the properties of the diagonal operator
-      BasicFiniteMPO Diag = Op(Col, Col);
+      BasicFiniteMPO Diag = TriangularSolve::MaskedDiagonal(Op, Col, Mask);
       OperatorClassification Classification = classify(Diag, UnityEpsilon);
 
       if (Classification.is_null())
