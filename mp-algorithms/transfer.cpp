@@ -111,48 +111,59 @@ MakePackApplyFunc(PackMatrixOperator const& Pack_, Func f_)
    return PackApplyFuncMatrix<Func>(Pack_, f_);
 }
 
-std::tuple<std::complex<double>, MatrixOperator>
-get_left_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, double tol, int Verbose)
+namespace
 {
-   int ncv = 0;
-   //TRACE(StringOp.Basis1());  // FIXME: this is the error here, the StringOp is invalid
+// A positive iteration limit makes an optional solve recoverable. Keep
+// the usual ARPACK limit for both the seeded solve and any tight retry.
+constexpr int TryMaxIterations = 10000;
+
+template <typename Multiply>
+std::tuple<complex, MatrixOperator>
+solve_transfer_vector(PackStateComponent const& Pack, Multiply const& Mult,
+                      MatrixOperator const* InitialGuess, double tol, int Verbose,
+                      int TryIterations = 0)
+{
+   std::vector<complex> Initial;
+   if (InitialGuess)
+   {
+      Initial.resize(Pack.size());
+      PackMatrixOperator(*InitialGuess).pack(*InitialGuess, Initial.data());
+   }
+
+   std::vector<complex> OutVec;
+   auto const Eigen = LinearAlgebra::DiagonalizeARPACK(
+      MakePackApplyFunc(Pack, Mult), Pack.size(), 1, LinearAlgebra::WhichEigenvalues::LargestMagnitude,
+      InitialGuess ? Initial.data() : nullptr, tol, &OutVec, 0, false, Verbose, TryIterations);
+   if (Eigen.size() == 0)
+      return {};
+
+   StateComponent const Vector = Pack.unpack(OutVec.data());
+   return std::make_tuple(Eigen[0], Vector[0]);
+}
+
+std::tuple<complex, MatrixOperator>
+solve_left_transfer(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2,
+                    QuantumNumber const& QShift, ProductMPO const& StringOp,
+                    MatrixOperator const* InitialGuess, double tol, int Verbose, int TryIterations = 0)
+{
    CHECK_EQUAL(Psi1.size(), Psi2.size());
    CHECK_EQUAL(Psi1.size() % StringOp.size(), 0);
    PackStateComponent Pack(StringOp.Basis1(), Psi1.Basis1(), Psi2.Basis1());
-   int n = Pack.size();
-   int NumEigen = 1;
+   LeftMultiplyOperator Mult(Psi1, QShift, StringOp, Psi2, QShift, Psi1.size(), Verbose-1);
+   return solve_transfer_vector(Pack, Mult, InitialGuess, tol, Verbose, TryIterations);
+}
+}
 
-   //TRACE(StringOp.Basis1())(Psi1.Basis1())(Psi2.Basis1())(n);
-   std::vector<std::complex<double>> OutVec;
-      LinearAlgebra::Vector<std::complex<double>> LeftEigen =
-         LinearAlgebra::DiagonalizeARPACK(MakePackApplyFunc(Pack, LeftMultiplyOperator(Psi1, QShift, StringOp, Psi2, QShift,
-            Psi1.size(), Verbose-1)), n, NumEigen, nullptr, tol, &OutVec, ncv, false, Verbose);
-
-   StateComponent LeftVector = Pack.unpack(&(OutVec[0]));
-
-   return std::make_tuple(LeftEigen[0], LeftVector[0]);
+std::tuple<std::complex<double>, MatrixOperator>
+get_left_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, double tol, int Verbose)
+{
+   return solve_left_transfer(Psi1, Psi2, QShift, StringOp, nullptr, tol, Verbose);
 }
 
 std::tuple<std::complex<double>, MatrixOperator>
 get_left_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, MatrixOperator InitialGuess, double tol, int Verbose)
 {
-   int ncv = 0;
-   CHECK_EQUAL(Psi1.size(), Psi2.size());
-   CHECK_EQUAL(Psi1.size() % StringOp.size(), 0);
-   PackStateComponent Pack(StringOp.Basis1(), Psi1.Basis1(), Psi2.Basis1());
-   int n = Pack.size();
-   int NumEigen = 1;
-   std::vector<std::complex<double>> Initial(n);
-   PackMatrixOperator(InitialGuess).pack(InitialGuess, Initial.data());
-
-   std::vector<std::complex<double>> OutVec;
-      LinearAlgebra::Vector<std::complex<double>> LeftEigen =
-         LinearAlgebra::DiagonalizeARPACK(MakePackApplyFunc(Pack, LeftMultiplyOperator(Psi1, QShift, StringOp, Psi2, QShift,
-            Psi1.size(), Verbose-1)), n, NumEigen, Initial.data(), tol, &OutVec, ncv, false, Verbose);
-
-   StateComponent LeftVector = Pack.unpack(&(OutVec[0]));
-
-   return std::make_tuple(LeftEigen[0], LeftVector[0]);
+   return solve_left_transfer(Psi1, Psi2, QShift, StringOp, &InitialGuess, tol, Verbose);
 }
 
 std::tuple<std::complex<double>, MatrixOperator>
@@ -242,53 +253,31 @@ get_left_transfer_eigenvectors(int N, LinearWavefunction const& Psi1, LinearWave
 // right
 //
 
-std::tuple<std::complex<double>, MatrixOperator>
-get_right_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, MatrixOperator InitialGuess, double tol, int Verbose)
+namespace
 {
-   int ncv = 0;
+std::tuple<complex, MatrixOperator>
+solve_right_transfer(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2,
+                     QuantumNumber const& QShift, ProductMPO const& StringOp,
+                     MatrixOperator const* InitialGuess, double tol, int Verbose, int TryIterations = 0)
+{
    CHECK_EQUAL(Psi1.size(), Psi2.size());
    CHECK_EQUAL(Psi1.size() % StringOp.size(), 0);
    PackStateComponent Pack(StringOp.Basis1(), Psi1.Basis2(), Psi2.Basis2());
-   int n = Pack.size();
-   int NumEigen = 1;
-   std::vector<std::complex<double>> Initial(n);
-   PackMatrixOperator(InitialGuess).pack(InitialGuess, Initial.data());
-
-   std::vector<std::complex<double>> OutVec;
-   LinearAlgebra::Vector<std::complex<double>> RightEigen =
-      LinearAlgebra::DiagonalizeARPACK(MakePackApplyFunc(Pack,
-                                                         RightMultiplyOperator(Psi1, QShift,
-                                                                              StringOp,
-                                                                              Psi2, QShift, Psi1.size(), Verbose-1)),
-                                          n, NumEigen, Initial.data(), tol, &OutVec, ncv, false, Verbose);
-
-   StateComponent RightVector = Pack.unpack(&(OutVec[0]));
-
-   return std::make_tuple(RightEigen[0], RightVector[0]);
+   RightMultiplyOperator Mult(Psi1, QShift, StringOp, Psi2, QShift, Psi1.size(), Verbose-1);
+   return solve_transfer_vector(Pack, Mult, InitialGuess, tol, Verbose, TryIterations);
+}
 }
 
+std::tuple<std::complex<double>, MatrixOperator>
+get_right_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, MatrixOperator InitialGuess, double tol, int Verbose)
+{
+   return solve_right_transfer(Psi1, Psi2, QShift, StringOp, &InitialGuess, tol, Verbose);
+}
 
 std::tuple<std::complex<double>, MatrixOperator>
 get_right_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift, ProductMPO const& StringOp, double tol, int Verbose)
 {
-   int ncv = 0;
-   CHECK_EQUAL(Psi1.size(), Psi2.size());
-   CHECK_EQUAL(Psi1.size() % StringOp.size(), 0);
-   PackStateComponent Pack(StringOp.Basis1(), Psi1.Basis2(), Psi2.Basis2());
-   int n = Pack.size();
-   int NumEigen = 1;
-
-   std::vector<std::complex<double>> OutVec;
-   LinearAlgebra::Vector<std::complex<double>> RightEigen =
-      LinearAlgebra::DiagonalizeARPACK(MakePackApplyFunc(Pack,
-                                                         RightMultiplyOperator(Psi1, QShift,
-                                                                              StringOp,
-                                                                              Psi2, QShift, Psi1.size(), Verbose-1)),
-                                          n, NumEigen, nullptr, tol, &OutVec, ncv, false, Verbose);
-
-   StateComponent RightVector = Pack.unpack(&(OutVec[0]));
-
-   return std::make_tuple(RightEigen[0], RightVector[0]);
+   return solve_right_transfer(Psi1, Psi2, QShift, StringOp, nullptr, tol, Verbose);
 }
 
 std::tuple<std::complex<double>, MatrixOperator>
