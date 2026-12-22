@@ -1,5 +1,6 @@
 """Check that refusing a second scalar fixed point preserves existing files."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,8 +11,11 @@ import unittest
 class IApplyDegeneracy(unittest.TestCase):
     def test_rejection_before_save(self):
         with tempfile.TemporaryDirectory(prefix="mptk-iapply-") as tmp:
+            # Force scratch pages to spill even for the two-site cell.
+            env = dict(os.environ, MP_PAGESIZE="8192", MP_CACHESIZE="8192")
+
             def run(*args, status=0):
-                result = subprocess.run(args, cwd=tmp, capture_output=True, text=True, timeout=20)
+                result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 return result.stderr
 
@@ -36,6 +40,7 @@ class IApplyDegeneracy(unittest.TestCase):
             identity = "lat:prod_unit(I(0))"
             run(apply, "-f", identity, "dimers", "neel")
             self.assertNotEqual(target.read_bytes(), original[1])
+            run(apply, identity, "neel", "neel")
             run(apply, identity, "neel", "copy")
 
 

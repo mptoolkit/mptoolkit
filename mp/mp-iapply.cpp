@@ -33,6 +33,7 @@
 #include "lattice/infinite-parser.h"
 #include "common/statistics.h"
 #include <filesystem>
+#include <fstream>
 #include <utility>
 
 namespace prog_opt = boost::program_options;
@@ -121,20 +122,18 @@ int main(int argc, char** argv)
       if (Verbose > 0)
          std::cout << "Loading wavefunction..." << std::endl;
 
-      pvalue_ptr<MPWavefunction> PsiPtr;
-      // Creating the destination heap truncates it immediately. Defer a
-      // forced replacement until the applied state has passed the checks.
-      bool const Replace = Force && InputFile != OutputFile && std::filesystem::exists(OutputFile);
-      if (InputFile == OutputFile)
-         PsiPtr = pheap::OpenPersistent(InputFile.c_str(), mp_pheap::CacheSize());
+      // Neither scratch pages from an in-place operation nor truncation
+      // of a forced destination may reach an existing file before the
+      // scalar fixed-point check has accepted the new state.
+      bool const InPlace = InputFile == OutputFile;
+      bool const Replace = InPlace || (Force && std::filesystem::exists(OutputFile));
+      if (InPlace && !std::fstream(InputFile, std::ios::in | std::ios::out | std::ios::binary))
+         throw std::runtime_error("Cannot open wavefunction for update: " + InputFile);
+      if (Replace)
+         mp_pheap::InitializeTempPHeap();
       else
-      {
-         if (Replace)
-            mp_pheap::InitializeTempPHeap();
-         else
-            pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize());
-         PsiPtr = pheap::ImportHeap(InputFile);
-      }
+         pheap::Initialize(OutputFile, 1, mp_pheap::PageSize(), mp_pheap::CacheSize());
+      pvalue_ptr<MPWavefunction> PsiPtr = pheap::ImportHeap(InputFile);
 
       InfiniteWavefunctionLeft Psi = PsiPtr->get<InfiniteWavefunctionLeft>();
 
