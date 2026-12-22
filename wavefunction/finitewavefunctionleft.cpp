@@ -21,6 +21,7 @@
 #include "tensor/tensor_eigen.h"
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 
 std::string const FiniteWavefunctionLeft::Type = "FiniteWavefunctionLeft";
@@ -28,7 +29,8 @@ std::string const FiniteWavefunctionLeft::Type = "FiniteWavefunctionLeft";
 FiniteWavefunctionLeft
 FiniteWavefunctionLeft::ConstructFromRightOrthogonal(LinearWavefunction Psi,
 						     std::complex<double> a,
-						     int Verbose)
+						     int Verbose,
+						     bool RemoveNullStates)
 {
    CHECK(Psi.Basis2().is_vacuum());
    CHECK(Psi.Basis1().size() == 1);
@@ -45,16 +47,23 @@ FiniteWavefunctionLeft::ConstructFromRightOrthogonal(LinearWavefunction Psi,
    Result.setBasis1(D.Basis1());
 
    MatrixOperator M = D;
-   MatrixOperator U, Vh;
+   MatrixOperator Vh;
    int n = 0;
    for (LinearWavefunction::const_iterator I = Psi.begin(); I != Psi.end(); ++I, ++n)
    {
       if (Verbose > 1)
 	 std::cout << "orthogonalizing site " << n << std::endl;
       StateComponent A = prod(M, *I);
-      M = ExpandBasis2(A);
-      SingularValueDecomposition(M, U, D, Vh);
-      Result.push_back(prod(A, U));
+      if (RemoveNullStates)
+         std::tie(D, Vh) = TruncateBasis2(A, StatesInfo::NumericalRank());
+      else
+      {
+         MatrixOperator U;
+         M = ExpandBasis2(A);
+         SingularValueDecomposition(M, U, D, Vh);
+         A = prod(A, U);
+      }
+      Result.push_back(A);
       Result.push_back_lambda(D);
       M = D*Vh;
       ++n;
@@ -338,7 +347,8 @@ FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi,
    auto const Q = Psi.TransformsAs();
    LinearWavefunction Reversed(Psi.GetSymmetryList());
    std::complex<double> Phase = 1.0;
-   if (degree(Q) == 1)
+   bool const Recouple = degree(Q) > 1;
+   if (!Recouple)
    {
       // Reflection turns left isometries into right isometries.
       // Shift (vacuum, adjoint(Q)) back to (Q, vacuum).
@@ -376,9 +386,12 @@ FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi,
       Phase = trace(M);
    }
 
+   // Recoupling can introduce null channels in Q x adjoint(q). Only on
+   // the return sweep are the singular values the Schmidt values.
+   auto Result = FiniteWavefunctionLeft::ConstructFromRightOrthogonal(std::move(Reversed), Phase, 0, Recouple);
+
    // The left boundary stores a single amplitude times the identity on Q.
    // Restore it after canonicalization so even zero scale is well defined.
-   auto Result = FiniteWavefunctionLeft::ConstructFromRightOrthogonal(std::move(Reversed), Phase);
    Result *= trace(Psi.lambda_l()) / degree(Q);
    return Result;
 }

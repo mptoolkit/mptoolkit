@@ -40,10 +40,12 @@ class FiniteWavefunctionLeft : public CanonicalWavefunctionBase
 
       // construction from a LinearWavefunction that is right-orthogonalized
       // Psi must be normalized, but is multiplied by an amplitude factor a
+      // RemoveNullStates discards roundoff-sized Schmidt multiplets during the sweep.
       static
       FiniteWavefunctionLeft ConstructFromRightOrthogonal(LinearWavefunction Psi,
 							  std::complex<double> a,
-							  int Verbose = 0);
+							  int Verbose = 0,
+							  bool RemoveNullStates = false);
 
       // construct and orthogonalize from a LinearWavefunction
       static

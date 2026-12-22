@@ -10,6 +10,15 @@ recipes:
   reflected_with_lattice:
     probe: mp-overlap --reflect --lattice {lattice} --quiet --real {psi1} {psi2}
     extract: last_float
+  multiplets:
+    probe: mp-info --states -p {cut} {state}
+    extract:
+      line_pattern:
+        pattern: "%(int) %(int:count) %(int)"
+        capture: count
+  distance:
+    probe: mp-trace-distance {psi1} {psi2}
+    extract: last_float
 
 fixtures:
   su2:
@@ -62,6 +71,27 @@ tests:
       - overlap_real: {psi1: d1, psi2: reflected, approx: -0.8660254037844386, abs: 1e-12}
       - overlap_real: {psi1: d0, psi2: twice, approx: 1, abs: 1e-12}
       - reflected_real: {psi1: d1, psi2: d1, approx: -0.5, abs: 1e-12}
+      # Both spins occur after one reflection. Only the singlet remains after two.
+      - multiplets: {state: reflected, cut: 1, equals: 2}
+      - multiplets: {state: twice, cut: 1, equals: 1}
+
+  reflection_preserves_a_weak_schmidt_component:
+    use: su2
+    steps:
+      - run: mp-construct -l lat --finite -o d0 "(0.5)0.5(0)0.5(0.5)0.5(0)"
+        outputs: {state: d0}
+      # The other doublet has amplitude i sqrt(3)/4 times 1e-10 relative
+      # to d0. Its weight is too small to affect the norm in double precision.
+      - run: mp-apply "lat:I(0)+1e-10*i*inner(S(0),S(1))" d0 weak
+        outputs: {weak: weak}
+      - run: mp-reflect weak reflected
+        outputs: {reflected: reflected}
+      - run: mp-reflect reflected twice
+        outputs: {twice: twice}
+    expect:
+      - distance: {psi1: d0, psi2: weak, approx: 4.330127018922193e-11, abs: 1e-14}
+      - distance: {psi1: weak, psi2: twice, approx: 0, abs: 1e-13}
+      - multiplets: {state: twice, cut: 1, equals: 2}
 
   reflection_transports_a_combined_charge_and_spin:
     use: hubbard
