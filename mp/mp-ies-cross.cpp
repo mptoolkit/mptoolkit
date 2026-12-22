@@ -192,7 +192,9 @@ int main(int argc, char** argv)
       MatrixOperator L, R;
       std::tie(e, L, R) = get_transfer_eigenpair(Psi1, Psi2, q);
 
-      MatrixOperator v = L*R;
+      // Both maps go from Psi2's bond to Psi1's. Close |Psi1><Psi2|
+      // on the left cut by contracting R with L^dagger.
+      MatrixOperator v = scalar_prod(delta_shift(R, Psi1.qshift()), herm(L));
       v *= 1.0 / trace(v);
 
       // Now we want the eigenvalues of v
@@ -210,13 +212,16 @@ int main(int argc, char** argv)
             LinearAlgebra::Vector<std::complex<double>> Eig =
                LinearAlgebra::EigenvaluesComplex(v(i,i));
 
+            double const Multiplicity = degree(v.Basis1()[i]);
             for (unsigned j = 0; j < LinearAlgebra::size(Eig); ++j)
             {
                EValues.push_back({v.Basis1()[i], Eig[j]});
-               vnEntropy += -Eig[j] * std::log(Eig[j]);
+               // Rectangular maps can leave exact zero eigenvalues.
+               if (Eig[j] != 0.)
+                  vnEntropy -= Multiplicity * Eig[j] * std::log(Eig[j]);
                for (int k = 0; k < Renyi.size(); ++k)
                {
-                  RenyiEntropy[k] += std::pow(Eig[j], Renyi[k]);
+                  RenyiEntropy[k] += Multiplicity * std::pow(Eig[j], Renyi[k]);
                }
             }
          }

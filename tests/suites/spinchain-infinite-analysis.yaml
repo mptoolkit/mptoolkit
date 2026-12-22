@@ -3,6 +3,21 @@ version: 0
 imports:
   - ../recipes/mptoolkit-probes.yaml
 
+recipes:
+  cross_entropy:
+    probe: mp-ies-cross --quiet --entropy {psi1} {psi2}
+    extract:
+      line_pattern:
+        pattern: "Entropy = %(float:value)"
+        capture: value
+
+  cross_renyi_two:
+    probe: mp-ies-cross --quiet --reyni 2 {state} {state}
+    extract:
+      line_pattern:
+        pattern: "Renyi entropy (alpha=%(float:alpha)) = %(float:value)"
+        capture: value
+
 fixtures:
   lat:
     run: spinchain-u1 -o lat
@@ -372,3 +387,43 @@ tests:
       - ies_cross_first_entropy:
           approx: 0.0
           abs: 1e-12
+
+  ies_cross_closes_a_charged_cell:
+    use: polarized
+    expect:
+      - cross_entropy: {psi1: psi, psi2: psi, approx: 0.0, abs: 1e-12}
+
+  ies_cross_closes_rectangular_bonds_and_preserves_phase:
+    use: polarized_plain
+    steps:
+      - run: mp-construct -l plain -o pair 0.5:-0.5
+        outputs: {pair: pair}
+      - run: mp-iapply "plain:prod_unit(cells=2,(3*I(0)+4i*X(0)*X(1))/5)" pair complex
+        outputs: {complex: complex}
+      - run: mp-iapply "plain:prod_unit(cells=2,(3*I(0)+4*X(0)*X(1))/5)" pair real
+        outputs: {real: real}
+      # Put the cut through a dimer. The product has rank one and both
+      # superpositions have rank two at this cut.
+      - run: mp-irotate --left 1 pair product
+        outputs: {product: product}
+      - run: mp-irotate --left 1 complex a
+        outputs: {a: a}
+      - run: mp-irotate --left 1 real b
+        outputs: {b: b}
+    expect:
+      - ies_cross_first_eigenvalue: {psi1: product, psi2: a, approx: 1.0, abs: 1e-12}
+      - ies_cross_first_eigenvalue: {psi1: a, psi2: product, approx: 1.0, abs: 1e-12}
+      - cross_entropy: {psi1: a, psi2: product, approx: 0.0, abs: 1e-12}
+      # The larger eigenvalue of the normalized cross density is 16i/(9+16i).
+      - ies_cross_first_eigenvalue: {psi1: a, psi2: b, approx: 0.8715755371245493, abs: 1e-12}
+      - ies_cross_first_angle: {psi1: a, psi2: b, approx: 29.35775354279128, abs: 1e-10}
+      - ies_cross_first_angle: {psi1: b, psi2: a, approx: -29.35775354279128, abs: 1e-10}
+
+  ies_cross_counts_both_states_in_a_spin_half_multiplet:
+    use: singlet_pairs
+    steps:
+      - run: mp-irotate --left 1 psi cut
+        outputs: {cut: cut}
+    expect:
+      - cross_entropy: {psi1: cut, psi2: cut, approx: 0.6931471805599453, abs: 1e-12}
+      - cross_renyi_two: {state: cut, approx: 0.6931471805599453, abs: 1e-12}
