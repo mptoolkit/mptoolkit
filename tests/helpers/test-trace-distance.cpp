@@ -16,6 +16,7 @@
 #include "interface/inittemp.h"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 void test_finite_distance();
@@ -152,6 +153,43 @@ void test_close_sectors()
    }
 }
 
+// The scalar sector (0.6) is visited first but has zero or tiny weight.
+// The leading sector (0.9) connects charge 1 in A to charge 0 in B.
+void test_losing_sector()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   BasisList local(zero);
+   local.push_back(zero);
+   local.push_back(QuantumNumber(sym, "-1"));
+   local.push_back(one);
+   VectorBasis bond(sym);
+   bond.push_back(one, 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto a = one_site(A, zero, RealDiagonalOperator::make_identity(bond));
+
+   VectorBasis both(sym);
+   both.push_back(zero, 1);
+   both.push_back(one, 1);
+   StateComponent B(local, both, both);
+   B[0](0,0) = Block(1, 1, 0.9);
+   B[0](1,1) = Block(1, 1, 0.6);
+   B[2](0,1) = Block(1, 1, 0.8);
+   for (double t : {1E-9, 0.})
+   {
+      // The fixed point has Schmidt ratio t. A roundoff-sized error
+      // in the small value spoils the scalar sector's relative residual.
+      B[1](0,0) = Block(1, 1, std::sqrt(0.19 - 0.64*t*t));
+      B[3](1,0) = Block(1, 1, 0.8*t);
+      auto lambda = RealDiagonalOperator::make_identity(both);
+      lambda(1,1)(0,0) = t == 0 ? 0. : t + std::numeric_limits<double>::epsilon();
+      auto b = one_site(B, zero, lambda);
+      check(trace_distance(a, b), std::sqrt(0.19));
+      check(trace_distance(b, a), std::sqrt(0.19));
+   }
+}
+
 // Z_3 distinguishes the charge on the ket from its dual.
 InfiniteWavefunctionLeft clock_product(char const* charge)
 {
@@ -203,6 +241,7 @@ void test_infinite_distance()
    check(trace_distance(one, half), 1. / std::sqrt(3.));
    test_cyclic_shift();
    test_close_sectors();
+   test_losing_sector();
    check(trace_distance(clock_product("1"), clock_product("1")), 0.);
    check(trace_distance(clock_product("0"), clock_product("1")), 0.);
    check(trace_distance(clock_product("1"), clock_product("0")), 0.);

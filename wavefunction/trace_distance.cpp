@@ -27,6 +27,8 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -167,7 +169,13 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSi
    auto const Basis = ExtractLocalBasis(BL);
    double const Threshold = std::max(1E-10, 10 * Tol);
    double MaxMagnitude = 0;
-   double MinDistanceSq = 1;
+   // A provisional leader can have zero or tiny Schmidt weight. Defer
+   // residuals until we know which sectors are close to the global maximum.
+   using Eigenpair = std::pair<std::complex<double>, MatrixOperator>;
+   std::vector<Eigenpair> Candidates;
+   auto CanWin = [&](std::complex<double> Value) {
+      return std::norm(Value) + Threshold >= MaxMagnitude * MaxMagnitude;
+   };
    for (auto const& q : Sectors)
    {
       auto StringOp = ProductMPO::make_identity(Basis, q);
@@ -175,16 +183,21 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSi
       double const Magnitude = std::abs(Value);
       if (!std::isfinite(Magnitude))
          throw std::runtime_error("Nonfinite mixed transfer eigenvalue");
-      MaxMagnitude = std::max(MaxMagnitude, Magnitude);
-
-      // Near unity the raw magnitudes can tie or even reverse order.
-      // Compare squared residuals for every sector that could still win
-      // within the eigenvalue consistency check in cell_residual_sq.
-      if (Magnitude >= 0.5 && std::norm(Value) + Threshold >= 1 - MinDistanceSq)
-         MinDistanceSq = std::min(MinDistanceSq, cell_residual_sq(A, B, Vector, Value, Threshold));
+      if (Magnitude > MaxMagnitude)
+      {
+         MaxMagnitude = Magnitude;
+         std::erase_if(Candidates, [&](Eigenpair const& c) { return !CanWin(c.first); });
+      }
+      if (Magnitude >= 0.5 && CanWin(Value))
+         Candidates.emplace_back(Value, std::move(Vector));
    }
    if (MaxMagnitude == 0)
       return 1;
+
+   // Near unity the raw magnitudes can tie or even reverse order.
+   double MinDistanceSq = 1;
+   for (auto const& [Value, Vector] : Candidates)
+      MinDistanceSq = std::min(MinDistanceSq, cell_residual_sq(A, B, Vector, Value, Threshold));
 
    // The eigenvalues span the full transfer cell, including any extra repetitions
    // needed to close a cyclic shift. Rescale the log fidelity squared before
