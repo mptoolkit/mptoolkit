@@ -45,9 +45,11 @@
 
 #include "linearalgebra/eigen.h"
 #include "common/proccontrol.h"
+#include <algorithm>
 #include <iostream>
 #include <cmath>
 #include <fstream>
+#include <limits>
 
 double const LanczosBetaTol = 1E-14;
 
@@ -84,7 +86,11 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
    // Near breakdown even small constraint violations get amplified by 1/Beta.
    ProjectResidual(w);
    Beta = norm_frob(w);
-   if (Beta < LanczosBetaTol)
+   // Allow a few rounding errors in subtracting the initial Rayleigh
+   // quotient. A scalar operator can otherwise generate spurious directions.
+   double const Alpha0 = SubH(0,0);
+   double BetaThreshold = 4 * std::numeric_limits<double>::epsilon() * std::abs(Alpha0);
+   if (Beta <= BetaThreshold)
    {
       if (Verbose > 0)
          std::cerr << "lanczos: immediate return, invariant subspace found, Beta="
@@ -95,11 +101,7 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
       return SubH(0,0);
    }
 
-   // It isn't meaningful to do a Krylov algorithm with only one matrix-vector multiply,
-   // but we postpone the check until here to allow the corner case of
-   // Iterations==1 but the algorithm converged in 1 step,
-   // which might happen for example if the Hilbert space is 1-dimensional
-   // (external checks that set Iterations=max(Iterations,Dimension) are not unreasonable).
+   // A one-dimensional block already returned above.
    CHECK(Iterations > 1)("Number of iterations must be greater than one")(Iterations);
 
    for (int i = 1; i < Iterations; ++i)
@@ -116,64 +118,27 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
       w -= x * v[i];
       x = inner_prod(v[i], w); // iterative refinement
       SubH(i,i) += real(x);
+      w -= x * v[i];
       ProjectResidual(w);
       Beta = norm_frob(w);
 
-      if (Beta < LanczosBetaTol)
+      // Scale the relative cutoff by the recurrence for H - Alpha0 I.
+      // Only previously accepted betas contribute to this scale.
+      double const StepScale = std::max(std::abs(SubH(i,i) - Alpha0), SubH(i,i-1));
+      BetaThreshold = std::max(BetaThreshold, LanczosBetaTol * StepScale);
+
+      // Check a prospective new vector before normalizing and multiplying it.
+      // If the recurrence has lost orthogonality, recover any independent
+      // direction and discard the component inside the existing Krylov space.
+      if (i+1 < Iterations && Beta > BetaThreshold &&
+          std::abs(inner_prod(v[0], w)) > 1E-10 * Beta)
       {
-         // Early return, we can't improve over the previous energy and eigenvector
-         if (Verbose > 0)
-            std::cerr << "lanczos: early return, invariant subspace found, Beta="
-                      << Beta << ", iterations=" << (i+1) << '\n';
-         Iterations = i+1;
-         LinearAlgebra::Matrix<double> M = SubH(LinearAlgebra::range(0,i+1),
-                                                LinearAlgebra::range(0,i+1));
-         LinearAlgebra::Vector<double> EValues = DiagonalizeHermitian(M);
-         double Theta = EValues[0];    // smallest eigenvalue
-         double SpectralDiameter = EValues[i] - EValues[0];  // largest - smallest
-         VectorType y = M(0,0) * v[0];
-         for (int j = 1; j <= i; ++j)
-            y += M(0,j) * v[j];
-         Tol = Beta / SpectralDiameter;
-         Guess = y;
-         return Theta;
+         for (auto const& q : v)
+            w -= inner_prod(q, w) * q;
+         ProjectResidual(w);
+         Beta = norm_frob(w);
       }
-
-      //TRACE(norm_frob(inner_prod(v[0],v[i])));
-
-      // Detect loss of orthogonality, throw away the last calculated vector
-      if (norm_frob(inner_prod(v[0],v[i])) > 1E-10)
-      {
-         Iterations = i+1;
-         LinearAlgebra::Matrix<double> M = SubH(LinearAlgebra::range(0,i),
-                                                LinearAlgebra::range(0,i));
-         LinearAlgebra::Vector<double> EValues = DiagonalizeHermitian(M);
-         double Theta = EValues[0];    // smallest eigenvalue
-         double SpectralDiameter = EValues[i-1] - EValues[0];  // largest - smallest
-         VectorType y = M(0,0) * v[0];
-         for (int j = 1; j < i; ++j)
-            y += M(0,j) * v[j];
-         // residual = H*y - Theta*y
-         VectorType r = (-Theta) * y;
-         for (int j = 0; j <i; ++j)
-            r += M(0,j) * Hv[j];
-         double ResidNorm = norm_frob(r);
-         Tol = ResidNorm / (SpectralDiameter == 0 ? 1.0 : SpectralDiameter);
-         Guess = y;
-         if (Verbose > 0)
-            std::cerr << "lanczos: early return, loss of orthogonalization, Overlap=" << norm_frob(inner_prod(v[0],v[i]))
-            << ", ResidNorm=" << ResidNorm << ", Beta=" << Beta << ", SpectralDiameter=" << SpectralDiameter
-            << ", iterations=" << (i+1) << '\n';
-         // for (int m = 0; m <= i; ++m)
-         // {
-         //    for (int n = m; n <= i; ++n)
-         //    {
-         //       std::cerr << "Krylov vectors <" << m << "|" << n << "> = " << inner_prod(v[m], v[n]) << '\n';
-         //    }
-         // }
-         return Theta;
-      }
-
+      bool const Invariant = Beta <= BetaThreshold;
 
       // solution of the tridiagonal subproblem
       LinearAlgebra::Matrix<double> M = SubH(LinearAlgebra::range(0,i+1),
@@ -207,10 +172,12 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
 
       double ResidNorm = norm_frob(r);
 
-      if (ResidNorm < fabs(Tol * SpectralDiameter) && i+1 >= MinIter)
-         //if (ResidNorm < Tol && i+1 >= MinIter)
+      double const ScaledResidual = SpectralDiameter > 0 ? ResidNorm / SpectralDiameter : ResidNorm;
+      if (Invariant || (ResidNorm < fabs(Tol * SpectralDiameter) && i+1 >= MinIter))
       {
-         if (Verbose > 0)
+         if (Invariant && Verbose > 0)
+            std::cerr << "lanczos: invariant subspace after " << i+1 << " iterations, Beta=" << Beta << '\n';
+         else if (Verbose > 0)
          {
             // Calculate the exact residual norm
             VectorType Hy = MatVecMultiply(y);
@@ -220,7 +187,7 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
                       << ", iterations=" << (i+1) << ", ExactResidual=" << norm_frob(Resid) << '\n';
          }
          Iterations = i+1;
-         Tol = ResidNorm / SpectralDiameter;
+         Tol = ScaledResidual;
          Guess = y;
 
          return Theta;
@@ -244,7 +211,7 @@ double Lanczos(VectorType& Guess, MultiplyFunctor MatVecMultiply, int& Iteration
 
          }
          Guess = y;
-         Tol = -ResidNorm / SpectralDiameter;
+         Tol = -ScaledResidual;
          return Theta;
       }
    }

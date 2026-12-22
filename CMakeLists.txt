@@ -636,6 +636,10 @@ mptk_add_executable(test-local-fidelity tests/test-local-fidelity.cpp tests)
 add_test(NAME algorithms.local-fidelity COMMAND test-local-fidelity)
 set_tests_properties(algorithms.local-fidelity PROPERTIES TIMEOUT 30)
 
+mptk_add_executable(test-lanczos tests/test-lanczos.cpp tests)
+add_test(NAME algorithms.lanczos COMMAND test-lanczos)
+set_tests_properties(algorithms.lanczos PROPERTIES TIMEOUT 30)
+
 mptk_add_executable(test-gmres tests/test-gmres.cpp tests)
 add_test(NAME algorithms.gmres COMMAND test-gmres)
 set_tests_properties(algorithms.gmres PROPERTIES TIMEOUT 30)

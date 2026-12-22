@@ -57,6 +57,26 @@ struct MPSMultiply
 
 namespace
 {
+// Count independent reduced coefficients, including allowed blocks which
+// happen to be zero in the guess. Stop as soon as the Krylov budget fits.
+int LanczosLimit(VectorBasis const& Left, VectorBasis const& Right,
+                 BasisList const& Local, int Budget)
+{
+   std::size_t Dim = 0;
+   for (auto const& q : Local)
+      for (unsigned i = 0; i < Left.size(); ++i)
+         for (unsigned j = 0; j < Right.size(); ++j)
+            if (is_transform_target(Right[j], q, Left[i]))
+            {
+               Dim += std::size_t(Left.dim(i)) * Right.dim(j);
+               if (Dim >= std::size_t(Budget))
+                  return Budget;
+            }
+   if (Dim == 0)
+      throw std::runtime_error("Empty local Hilbert space in Lanczos");
+   return int(Dim);
+}
+
 template <typename MultiplyFunc>
 double ProjectedLanczos(StateComponent& C, MultiplyFunc const& Multiply,
                         std::vector<StateComponent> const& Constraints,
@@ -178,7 +198,7 @@ LocalEigensolver::EnumerateSolvers()
 }
 
 LocalEigensolver::LocalEigensolver(Solver s)
-   : FidelityScale(0.1), MaxTol(1e-4), MinTol(1-10), MinIter(2), MaxIter(20), Verbose(0),
+   : FidelityScale(0.1), MaxTol(1e-4), MinTol(1-10), EvolveDelta(0.0), MinIter(2), MaxIter(20), Verbose(0),
      Solver_(s), ShiftInvertEnergy(0), SubspaceSize(30), UsePreconditioning(false)
 {
 }
@@ -374,7 +394,10 @@ LocalEigensolver::Solve(StateComponent& C,
          auto Minimize = [&](StateComponent& X, int& Iter, double& Tol)
          {
             if (Constraints.Orthogonal.empty())
+            {
+               Iter = LanczosLimit(X.Basis1(), X.Basis2(), X.LocalBasis(), Iter);
                return Lanczos(X, Apply, Iter, Tol, MinIter, Verbose-1);
+            }
             return ProjectedLanczos(X, Apply, Constraints.Orthogonal, Iter, Tol, MinIter, Verbose);
          };
          double const RequestedTol = LastTol_;
