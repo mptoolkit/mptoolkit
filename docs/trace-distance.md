@@ -89,8 +89,10 @@ $$
 Near unit fidelity the tool compares these sums across competing sectors.
 Two eigenvalue magnitudes can both round to one even when their residuals
 resolve different distances. A candidate with $\|X_0 C_0\|_F^2=0$ cannot
-be normalized and is skipped. If all competing candidates have zero
-weight, the residual comparison reports an error.
+be normalized. A tiny positive weight can amplify roundoff in one sector.
+The tool compares only residuals that pass the cell closure and eigenvalue
+consistency checks. If no competing sector gives a reliable residual, it
+reports an error.
 
 For a small overlap the tool uses the eigenvalue magnitude so the per-site
 result retains precision even when the cell distance rounds to one. If the

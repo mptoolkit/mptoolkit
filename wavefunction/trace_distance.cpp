@@ -29,6 +29,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace
@@ -92,12 +93,19 @@ double site_residual_sq(StateComponent const& A, StateComponent const& B,
    return Sum;
 }
 
+// A residual can be unreliable in just one competing sector. Return its
+// diagnostic so the caller can still compare the other sectors.
+using ResidualResult = std::variant<double, char const*>;
+
 // Weight each residual by B's Schmidt values on the outgoing bond.
 // The squared norms telescope to (1 - |lambda|^2) ||X_0 C_0||^2 once
 // delta_shift(X_end, QShift) = lambda X_0 closes the mixed eigenvector.
-double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator const& X0,
-                        std::complex<double> Lambda, double Weight, double Threshold)
+ResidualResult cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator const& X0,
+                                std::complex<double> Lambda, double Threshold)
 {
+   double const Weight = norm_frob_sq(X0 * B.lambda_l());
+   if (!(Weight > 0) || !std::isfinite(Weight))
+      return "Invalid Schmidt weight for mixed transfer eigenvector";
    MatrixOperator X = X0;
    double Sum = 0;
    for (int i = 0; i < A.size(); ++i)
@@ -111,9 +119,9 @@ double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator con
    double const Error = norm_frob(delta_shift(X, A.qshift()) - Lambda * X0);
    double const DistanceSq = Sum / Weight;
    if (!std::isfinite(Error) || Error > Threshold * norm_frob(X0))
-      throw std::runtime_error("Mixed transfer eigenvector failed the unit-cell closure check");
+      return "Mixed transfer eigenvector failed the unit-cell closure check";
    if (!(DistanceSq >= 0 && DistanceSq < 1) || std::abs(DistanceSq + std::norm(Lambda) - 1) > Threshold)
-      throw std::runtime_error("Inconsistent iMPS residual, check canonical form and Schmidt values");
+      return "Inconsistent iMPS residual, check canonical form and Schmidt values";
    return DistanceSq;
 }
 }
@@ -193,22 +201,23 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSi
       return 1;
 
    // Near unity the raw magnitudes can tie or even reverse order.
+   // A tiny weight can amplify roundoff in a single normalized residual.
+   // Require at least one reliable residual whenever we take this path.
    std::optional<double> MinDistanceSq;
+   char const* Failure = nullptr;
    for (auto const& [Value, Vector] : Candidates)
    {
-      // A retained zero Schmidt value can leave a tied eigenvector with
-      // no support. Only positive weights define a normalized residual.
-      double const Weight = norm_frob_sq(Vector * B.lambda_l());
-      if (Weight == 0)
-         continue;
-      if (!(Weight > 0) || !std::isfinite(Weight))
-         throw std::runtime_error("Invalid Schmidt weight for mixed transfer eigenvector");
-      double const DistanceSq = cell_residual_sq(A, B, Vector, Value, Weight, Threshold);
-      if (!MinDistanceSq || DistanceSq < *MinDistanceSq)
-         MinDistanceSq = DistanceSq;
+      auto const Result = cell_residual_sq(A, B, Vector, Value, Threshold);
+      if (auto const* DistanceSq = std::get_if<double>(&Result))
+      {
+         if (!MinDistanceSq || *DistanceSq < *MinDistanceSq)
+            MinDistanceSq = *DistanceSq;
+      }
+      else
+         Failure = std::get<char const*>(Result);
    }
-   if (!Candidates.empty() && !MinDistanceSq)
-      throw std::runtime_error("No leading mixed transfer eigenvector has nonzero Schmidt weight");
+   if (!MinDistanceSq && Failure)
+      throw std::runtime_error(Failure);
 
    // The eigenvalues span the full transfer cell, including any extra repetitions
    // needed to close a cyclic shift. Rescale the log fidelity squared before

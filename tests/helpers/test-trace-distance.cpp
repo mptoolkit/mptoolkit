@@ -153,8 +153,8 @@ void test_close_sectors()
    }
 }
 
-// The scalar sector (0.6) is visited first but has zero or tiny weight.
-// The leading sector (0.9) connects charge 1 in A to charge 0 in B.
+// The scalar sector (d) is visited first but has zero or tiny weight.
+// The other sector (0.9) connects charge 1 in A to charge 0 in B.
 void test_losing_sector()
 {
    SymmetryList sym("N:U(1)");
@@ -172,22 +172,35 @@ void test_losing_sector()
    VectorBasis both(sym);
    both.push_back(zero, 1);
    both.push_back(one, 1);
-   StateComponent B(local, both, both);
-   B[0](0,0) = Block(1, 1, 0.9);
-   B[0](1,1) = Block(1, 1, 0.6);
-   B[2](0,1) = Block(1, 1, 0.8);
-   for (double t : {1E-9, 0.})
+   auto competitor = [&](double d, double t)
    {
       // The fixed point has Schmidt ratio t. A roundoff-sized error
       // in the small value spoils the scalar sector's relative residual.
-      B[1](0,0) = Block(1, 1, std::sqrt(0.19 - 0.64*t*t));
-      B[3](1,0) = Block(1, 1, 0.8*t);
+      double const g = std::sqrt(1. - d*d);
+      StateComponent B(local, both, both);
+      B[0](0,0) = Block(1, 1, 0.9);
+      B[0](1,1) = Block(1, 1, d);
+      B[1](0,0) = Block(1, 1, std::sqrt(0.19 - g*g*t*t));
+      B[2](0,1) = Block(1, 1, g);
+      B[3](1,0) = Block(1, 1, g*t);
       auto lambda = RealDiagonalOperator::make_identity(both);
       lambda(1,1)(0,0) = t == 0 ? 0. : t + std::numeric_limits<double>::epsilon();
-      auto b = one_site(B, zero, lambda);
-      check(trace_distance(a, b), std::sqrt(0.19));
-      check(trace_distance(b, a), std::sqrt(0.19));
-   }
+      return one_site(B, zero, lambda);
+   };
+   // The nearly tied sector survives eigenvalue pruning.
+   for (double d : {0.6, 0.9 - 1E-11})
+      for (double t : {1E-9, 0.})
+      {
+         auto b = competitor(d, t);
+         check(trace_distance(a, b), std::sqrt(0.19));
+         check(trace_distance(b, a), std::sqrt(0.19));
+      }
+
+   // An inconsistent residual on the only leading sector must still fail.
+   auto invalid = competitor(0.95, 1E-9);
+   try { trace_distance(a, invalid); }
+   catch (std::runtime_error const&) { return; }
+   throw std::runtime_error("Accepted an inconsistent leading residual");
 }
 
 // The same product state occurs at two virtual charges in B, but only
