@@ -190,6 +190,48 @@ void test_losing_sector()
    }
 }
 
+// The same product state occurs at two virtual charges in B, but only
+// charge zero has Schmidt weight. Both mixed sectors tie in magnitude.
+void test_tied_sectors()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   BasisList local(zero);
+   local.push_back(zero);
+   VectorBasis bond(sym);
+   bond.push_back(zero, 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto a = one_site(A, zero, RealDiagonalOperator::make_identity(bond));
+
+   bond.push_back(one, 1);
+   StateComponent B(local, bond, bond);
+   B[0](0,0) = B[0](1,1) = Block(1, 1, 1.);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda(1,1)(0,0) = 0.;
+   auto b = one_site(B, zero, lambda);
+   check(trace_distance(b, b), 0.);
+   check(trace_distance(a, b), 0.);
+
+   StateComponent C(local, A.Basis1(), A.Basis2());
+   C[0](0,0) = Block(1, 1, std::cos(0.3));
+   C[1](0,0) = Block(1, 1, std::sin(0.3));
+   auto c = one_site(C, zero, RealDiagonalOperator::make_identity(C.Basis2()));
+   check(trace_distance(c, b), std::sin(0.3));
+   check(trace_distance(b, c), std::sin(0.3));
+
+   // Only charge one now reaches the maximum. A tiny positive weight
+   // still defines a residual, whereas an exact zero does not.
+   B[0](0,0) = Block(1, 1, 0.6);
+   B[1](0,0) = Block(1, 1, 0.8);
+   lambda(1,1)(0,0) = 1E-9;
+   check(trace_distance(a, one_site(B, zero, lambda)), 0.);
+   lambda(1,1)(0,0) = 0.;
+   try { trace_distance(a, one_site(B, zero, lambda)); }
+   catch (std::runtime_error const&) { return; }
+   throw std::runtime_error("Accepted a leading sector with no Schmidt support");
+}
+
 // Z_3 distinguishes the charge on the ket from its dual.
 InfiniteWavefunctionLeft clock_product(char const* charge)
 {
@@ -242,6 +284,7 @@ void test_infinite_distance()
    test_cyclic_shift();
    test_close_sectors();
    test_losing_sector();
+   test_tied_sectors();
    check(trace_distance(clock_product("1"), clock_product("1")), 0.);
    check(trace_distance(clock_product("0"), clock_product("1")), 0.);
    check(trace_distance(clock_product("1"), clock_product("0")), 0.);

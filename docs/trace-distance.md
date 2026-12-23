@@ -88,10 +88,13 @@ $$
 
 Near unit fidelity the tool compares these sums across competing sectors.
 Two eigenvalue magnitudes can both round to one even when their residuals
-resolve different distances. For a small overlap the tool uses the
-eigenvalue magnitude so the per-site result retains
-precision even when the cell distance rounds to one. If the transfer
-eigenvalue itself underflows to zero, the result is one for every $N$.
+resolve different distances. A candidate with $\|X_0 C_0\|_F^2=0$ cannot
+be normalized and is skipped. If all competing candidates have zero
+weight, the residual comparison reports an error.
+
+For a small overlap the tool uses the eigenvalue magnitude so the per-site
+result retains precision even when the cell distance rounds to one. If the
+transfer eigenvalue itself underflows to zero, the result is one for every $N$.
 
 The interpretation assumes injective iMPS. For a non-injective state
 the largest eigenvalue can describe just one shared block. The

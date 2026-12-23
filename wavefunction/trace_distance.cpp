@@ -25,6 +25,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -95,12 +96,9 @@ double site_residual_sq(StateComponent const& A, StateComponent const& B,
 // The squared norms telescope to (1 - |lambda|^2) ||X_0 C_0||^2 once
 // delta_shift(X_end, QShift) = lambda X_0 closes the mixed eigenvector.
 double cell_residual_sq(Infinite const& A, Infinite const& B, MatrixOperator const& X0,
-                        std::complex<double> Lambda, double Threshold)
+                        std::complex<double> Lambda, double Weight, double Threshold)
 {
    MatrixOperator X = X0;
-   double const Weight = norm_frob_sq(X * B.lambda_l());
-   if (!(Weight > 0) || !std::isfinite(Weight))
-      throw std::runtime_error("Invalid Schmidt weight for mixed transfer eigenvector");
    double Sum = 0;
    for (int i = 0; i < A.size(); ++i)
    {
@@ -195,16 +193,29 @@ double trace_distance(Infinite const& Psi1, Infinite const& Psi2, int UnitCellSi
       return 1;
 
    // Near unity the raw magnitudes can tie or even reverse order.
-   double MinDistanceSq = 1;
+   std::optional<double> MinDistanceSq;
    for (auto const& [Value, Vector] : Candidates)
-      MinDistanceSq = std::min(MinDistanceSq, cell_residual_sq(A, B, Vector, Value, Threshold));
+   {
+      // A retained zero Schmidt value can leave a tied eigenvector with
+      // no support. Only positive weights define a normalized residual.
+      double const Weight = norm_frob_sq(Vector * B.lambda_l());
+      if (Weight == 0)
+         continue;
+      if (!(Weight > 0) || !std::isfinite(Weight))
+         throw std::runtime_error("Invalid Schmidt weight for mixed transfer eigenvector");
+      double const DistanceSq = cell_residual_sq(A, B, Vector, Value, Weight, Threshold);
+      if (!MinDistanceSq || DistanceSq < *MinDistanceSq)
+         MinDistanceSq = DistanceSq;
+   }
+   if (!Candidates.empty() && !MinDistanceSq)
+      throw std::runtime_error("No leading mixed transfer eigenvector has nonzero Schmidt weight");
 
    // The eigenvalues span the full transfer cell, including any extra repetitions
    // needed to close a cyclic shift. Rescale the log fidelity squared before
    // computing the distance, preserving precision at either end of [0,1].
    double const Scale = double(UnitCellSize ? UnitCellSize : Length) / A.size();
-   double const LogFidelitySq = MaxMagnitude < 0.5
-      ? 2 * std::log(MaxMagnitude)
-      : std::log1p(-MinDistanceSq);
+   double const LogFidelitySq = MinDistanceSq
+      ? std::log1p(-*MinDistanceSq)
+      : 2 * std::log(MaxMagnitude);
    return std::sqrt(-std::expm1(Scale * LogFidelitySq));
 }
