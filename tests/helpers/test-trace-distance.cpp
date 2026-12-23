@@ -16,6 +16,7 @@
 #include "interface/inittemp.h"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 void test_finite_distance();
@@ -113,6 +114,137 @@ void test_cyclic_shift()
    check(trace_distance(repeat(a, 2), b, 1), std::sqrt(0.4));
 }
 
+// Kraus matrices I/sqrt(2), X/sqrt(2), t Z, with a common normalization.
+// The last term splits the two leading sector eigenvalues below roundoff.
+InfiniteWavefunctionLeft parity_pair(double t)
+{
+   SymmetryList sym("P:Z2");
+   QuantumNumber even(sym), odd(sym, "-1");
+   BasisList local(sym);
+   local.push_back(even);
+   local.push_back(odd);
+   local.push_back(even);
+   VectorBasis bond(sym);
+   bond.push_back(even, 1);
+   bond.push_back(odd, 1);
+   StateComponent A(local, bond, bond);
+   double const scale = 1. / std::hypot(1., t);
+   A[0](0,0) = A[0](1,1) = Block(1, 1, scale / std::sqrt(2.));
+   A[1](0,1) = A[1](1,0) = Block(1, 1, scale / std::sqrt(2.));
+   A[2](0,0) = Block(1, 1, scale * t);
+   A[2](1,1) = Block(1, 1, -scale * t);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda *= 1. / std::sqrt(2.);
+   return one_site(A, even, lambda);
+}
+
+void test_close_sectors()
+{
+   // For t and u, the sector distances are |t +/- u| divided by
+   // hypot(1,t) hypot(1,u). Reversing u exchanges the winning sector.
+   double const t = 1E-9;
+   auto a = parity_pair(t);
+   for (double sign : {1., -1.})
+   {
+      check(trace_distance(a, parity_pair(sign*t)), 0.);
+      auto b = parity_pair(sign*2*t);
+      check(trace_distance(a, b), t);
+      check(trace_distance(b, a, 4), 2*t);
+   }
+}
+
+// The scalar sector (d) is visited first but has zero or tiny weight.
+// The other sector (0.9) connects charge 1 in A to charge 0 in B.
+void test_losing_sector()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   BasisList local(zero);
+   local.push_back(zero);
+   local.push_back(QuantumNumber(sym, "-1"));
+   local.push_back(one);
+   VectorBasis bond(sym);
+   bond.push_back(one, 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto a = one_site(A, zero, RealDiagonalOperator::make_identity(bond));
+
+   VectorBasis both(sym);
+   both.push_back(zero, 1);
+   both.push_back(one, 1);
+   auto competitor = [&](double d, double t)
+   {
+      // The fixed point has Schmidt ratio t. A roundoff-sized error
+      // in the small value spoils the scalar sector's relative residual.
+      double const g = std::sqrt(1. - d*d);
+      StateComponent B(local, both, both);
+      B[0](0,0) = Block(1, 1, 0.9);
+      B[0](1,1) = Block(1, 1, d);
+      B[1](0,0) = Block(1, 1, std::sqrt(0.19 - g*g*t*t));
+      B[2](0,1) = Block(1, 1, g);
+      B[3](1,0) = Block(1, 1, g*t);
+      auto lambda = RealDiagonalOperator::make_identity(both);
+      lambda(1,1)(0,0) = t == 0 ? 0. : t + std::numeric_limits<double>::epsilon();
+      return one_site(B, zero, lambda);
+   };
+   // The nearly tied sector survives eigenvalue pruning.
+   for (double d : {0.6, 0.9 - 1E-11})
+      for (double t : {1E-9, 0.})
+      {
+         auto b = competitor(d, t);
+         check(trace_distance(a, b), std::sqrt(0.19));
+         check(trace_distance(b, a), std::sqrt(0.19));
+      }
+
+   // An inconsistent residual on the only leading sector must still fail.
+   auto invalid = competitor(0.95, 1E-9);
+   try { trace_distance(a, invalid); }
+   catch (std::runtime_error const&) { return; }
+   throw std::runtime_error("Accepted an inconsistent leading residual");
+}
+
+// The same product state occurs at two virtual charges in B, but only
+// charge zero has Schmidt weight. Both mixed sectors tie in magnitude.
+void test_tied_sectors()
+{
+   SymmetryList sym("N:U(1)");
+   QuantumNumber zero(sym), one(sym, "1");
+   BasisList local(zero);
+   local.push_back(zero);
+   VectorBasis bond(sym);
+   bond.push_back(zero, 1);
+   StateComponent A(local, bond, bond);
+   A[0](0,0) = Block(1, 1, 1.);
+   auto a = one_site(A, zero, RealDiagonalOperator::make_identity(bond));
+
+   bond.push_back(one, 1);
+   StateComponent B(local, bond, bond);
+   B[0](0,0) = B[0](1,1) = Block(1, 1, 1.);
+   auto lambda = RealDiagonalOperator::make_identity(bond);
+   lambda(1,1)(0,0) = 0.;
+   auto b = one_site(B, zero, lambda);
+   check(trace_distance(b, b), 0.);
+   check(trace_distance(a, b), 0.);
+
+   StateComponent C(local, A.Basis1(), A.Basis2());
+   C[0](0,0) = Block(1, 1, std::cos(0.3));
+   C[1](0,0) = Block(1, 1, std::sin(0.3));
+   auto c = one_site(C, zero, RealDiagonalOperator::make_identity(C.Basis2()));
+   check(trace_distance(c, b), std::sin(0.3));
+   check(trace_distance(b, c), std::sin(0.3));
+
+   // Only charge one now reaches the maximum. A tiny positive weight
+   // still defines a residual, whereas an exact zero does not.
+   B[0](0,0) = Block(1, 1, 0.6);
+   B[1](0,0) = Block(1, 1, 0.8);
+   lambda(1,1)(0,0) = 1E-9;
+   check(trace_distance(a, one_site(B, zero, lambda)), 0.);
+   lambda(1,1)(0,0) = 0.;
+   try { trace_distance(a, one_site(B, zero, lambda)); }
+   catch (std::runtime_error const&) { return; }
+   throw std::runtime_error("Accepted a leading sector with no Schmidt support");
+}
+
 // Z_3 distinguishes the charge on the ket from its dual.
 InfiniteWavefunctionLeft clock_product(char const* charge)
 {
@@ -163,6 +295,9 @@ void test_infinite_distance()
    check(trace_distance(half, one), 1. / std::sqrt(3.));
    check(trace_distance(one, half), 1. / std::sqrt(3.));
    test_cyclic_shift();
+   test_close_sectors();
+   test_losing_sector();
+   test_tied_sectors();
    check(trace_distance(clock_product("1"), clock_product("1")), 0.);
    check(trace_distance(clock_product("0"), clock_product("1")), 0.);
    check(trace_distance(clock_product("1"), clock_product("0")), 0.);
