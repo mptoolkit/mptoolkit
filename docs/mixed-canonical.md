@@ -394,9 +394,9 @@ confirming degeneracy. Both the normalized identity and the candidate must
 satisfy the original fixed-point equation to roundoff. This warning leaves
 `Converged` unchanged.
 
-When `mp-iapply -f` would overwrite a separate existing destination, it
-uses a temporary heap during the calculation. A rejected state leaves
-both files unchanged. Replacement begins only after the checks pass.
+For in-place updates and forced replacements of an existing destination,
+`mp-iapply` uses a temporary heap during the calculation. A rejected state
+leaves existing files unchanged. Replacement begins only after the checks pass.
 This does not protect against an I/O error during the final export.
 
 ## Recovering an unconverged state
