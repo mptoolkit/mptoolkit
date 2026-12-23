@@ -11,8 +11,8 @@ recipes:
         pattern: "Entropy = %(float:value)"
         capture: value
 
-  cross_renyi_two:
-    probe: mp-ies-cross --quiet --reyni 2 {state} {state}
+  cross_renyi:
+    probe: mp-ies-cross --quiet --reyni {order} {psi1} {psi2}
     extract:
       line_pattern:
         pattern: "Renyi entropy (alpha=%(float:alpha)) = %(float:value)"
@@ -414,6 +414,9 @@ tests:
       - ies_cross_first_eigenvalue: {psi1: product, psi2: a, approx: 1.0, abs: 1e-12}
       - ies_cross_first_eigenvalue: {psi1: a, psi2: product, approx: 1.0, abs: 1e-12}
       - cross_entropy: {psi1: a, psi2: product, approx: 0.0, abs: 1e-12}
+      # The spectra (1, 0) and (1) both have rank one.
+      - cross_renyi: {order: 0, psi1: a, psi2: product, approx: 0.0, abs: 1e-12}
+      - cross_renyi: {order: 0, psi1: product, psi2: a, approx: 0.0, abs: 1e-12}
       # The larger eigenvalue of the normalized cross density is 16i/(9+16i).
       - ies_cross_first_eigenvalue: {psi1: a, psi2: b, approx: 0.8715755371245493, abs: 1e-12}
       - ies_cross_first_angle: {psi1: a, psi2: b, approx: 29.35775354279128, abs: 1e-10}
@@ -426,4 +429,5 @@ tests:
         outputs: {cut: cut}
     expect:
       - cross_entropy: {psi1: cut, psi2: cut, approx: 0.6931471805599453, abs: 1e-12}
-      - cross_renyi_two: {state: cut, approx: 0.6931471805599453, abs: 1e-12}
+      - cross_renyi: {order: 0, psi1: cut, psi2: cut, approx: 0.6931471805599453, abs: 1e-12}
+      - cross_renyi: {order: 2, psi1: cut, psi2: cut, approx: 0.6931471805599453, abs: 1e-12}

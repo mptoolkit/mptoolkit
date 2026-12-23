@@ -216,9 +216,11 @@ int main(int argc, char** argv)
             for (unsigned j = 0; j < LinearAlgebra::size(Eig); ++j)
             {
                EValues.push_back({v.Basis1()[i], Eig[j]});
-               // Rectangular maps can leave exact zero eigenvalues.
-               if (Eig[j] != 0.)
-                  vnEntropy -= Multiplicity * Eig[j] * std::log(Eig[j]);
+               // Keep exact zeros in the spectrum. Entropies use only the
+               // support, including at order zero where we count the rank.
+               if (Eig[j] == 0.)
+                  continue;
+               vnEntropy -= Multiplicity * Eig[j] * std::log(Eig[j]);
                for (int k = 0; k < Renyi.size(); ++k)
                {
                   RenyiEntropy[k] += Multiplicity * std::pow(Eig[j], Renyi[k]);
