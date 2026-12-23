@@ -19,6 +19,7 @@
 
 #include "wavefunction/mpwavefunction.h"
 #include "mp/copyright.h"
+#include "mp/finite-reflection.h"
 #include <boost/program_options.hpp>
 #include "common/environment.h"
 #include "interface/inittemp.h"
@@ -70,6 +71,7 @@ int main(int argc, char** argv)
       bool ShowCartesian = false, ShowPolar = false, ShowArgument = false;
       bool ShowRadians = false, ShowCorrLength = false, ShowRate = false;
       std::string LhsStr, RhsStr;
+      std::string LatticeFile;
       bool Quiet = false;
       bool Reflect = false;
       bool Conj = false;
@@ -95,6 +97,8 @@ int main(int argc, char** argv)
            "display the rate function log(magnitude) (no minus sign!)")
          ("reflect", prog_opt::bool_switch(&Reflect),
           "reflect psi2")
+         ("lattice,l", prog_opt::value(&LatticeFile),
+          "apply local R operators from this lattice with --reflect")
          ("conj", prog_opt::bool_switch(&Conj),
           "complex conjugate psi2")
          ("quiet", prog_opt::bool_switch(&Quiet),
@@ -125,9 +129,11 @@ int main(int argc, char** argv)
       {
          print_copyright(std::cerr, "tools", basename(argv[0]));
          std::cerr << "usage: " << basename(argv[0]) << " [options] <psi1> <psi2>\n";
-         std::cerr << desc << '\n';
+         std::cerr << desc << '\n' << FiniteReflection::Help;
          return 1;
       }
+      if (vm.count("lattice") && !Reflect)
+         throw std::invalid_argument("--lattice requires --reflect");
 
       std::cout.precision(getenv_or_default("MP_PRECISION", 14));
       std::cerr.precision(getenv_or_default("MP_PRECISION", 14));
@@ -182,12 +188,6 @@ int main(int argc, char** argv)
       pvalue_ptr<MPWavefunction> Psi2Ptr = pheap::ImportHeap(RhsStr);
       FiniteWavefunctionLeft Psi2 = Psi2Ptr->get<FiniteWavefunctionLeft>();
 
-      if (ExtractLocalBasis(Psi1) != ExtractLocalBasis(Psi2))
-      {
-         std::cerr << "mp-ioverlap: fatal: local basis for LHS and RHS wavefunctions do not match!\n";
-         return 1;
-      }
-
       if (Verbose)
          std::cout << "Calculating overlap...\n";
 
@@ -195,7 +195,16 @@ int main(int argc, char** argv)
       {
          if (Verbose)
             std::cout << "Reflecting psi2..." << std::endl;
-         inplace_reflect(Psi2);
+         if (vm.count("lattice"))
+            FiniteReflection::WithLattice(Psi2, LatticeFile);
+         else
+            inplace_reflect(Psi2);
+      }
+
+      if (ExtractLocalBasis(Psi1) != ExtractLocalBasis(Psi2))
+      {
+         std::cerr << "mp-overlap: fatal: local basis for LHS and RHS wavefunctions do not match!\n";
+         return 1;
       }
 
       if (Conj)

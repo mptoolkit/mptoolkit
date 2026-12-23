@@ -622,6 +622,10 @@ add_custom_target(mptoolkit DEPENDS tools models)
 
 enable_testing()
 
+mptk_add_executable(test-transfer-eigenpair tests/helpers/test-transfer-eigenpair.cpp tests)
+add_test(NAME algorithms.transfer-eigenpair COMMAND test-transfer-eigenpair)
+set_tests_properties(algorithms.transfer-eigenpair PROPERTIES TIMEOUT 60)
+
 mptk_add_executable(test-trace-distance tests/helpers/test-trace-distance.cpp tests)
 target_sources(test-trace-distance PRIVATE tests/helpers/trace-distance-finite.cpp)
 add_test(NAME wavefunction.trace-distance COMMAND test-trace-distance)

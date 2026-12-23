@@ -27,6 +27,7 @@
 #include "wavefunction/canonicalwavefunction.h"
 #include "wavefunction/linearwavefunction.h"
 #include "mpo/basic_finite_mpo.h"
+#include <vector>
 
 class AttributeList;
 
@@ -39,10 +40,12 @@ class FiniteWavefunctionLeft : public CanonicalWavefunctionBase
 
       // construction from a LinearWavefunction that is right-orthogonalized
       // Psi must be normalized, but is multiplied by an amplitude factor a
+      // RemoveNullStates discards roundoff-sized Schmidt multiplets during the sweep.
       static
       FiniteWavefunctionLeft ConstructFromRightOrthogonal(LinearWavefunction Psi,
 							  std::complex<double> a,
-							  int Verbose = 0);
+							  int Verbose = 0,
+							  bool RemoveNullStates = false);
 
       // construct and orthogonalize from a LinearWavefunction
       static
@@ -107,7 +110,12 @@ FiniteWavefunctionLeft& operator*=(FiniteWavefunctionLeft& psi, std::complex<dou
 
 FiniteWavefunctionLeft conj(FiniteWavefunctionLeft const& Psi);
 
+// Reverse the physical sites, preserving the total irrep and amplitude.
+// An optional cell of scalar, unitary local reflections acts in input
+// site order. Neither overload assumes a fermionic exchange convention.
 FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi);
+FiniteWavefunctionLeft reflect(FiniteWavefunctionLeft const& Psi,
+                               std::vector<SimpleOperator> const& LocalR);
 
 void inplace_reflect(FiniteWavefunctionLeft& Psi);
 

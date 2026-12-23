@@ -141,6 +141,19 @@ struct StatesInfo
       : MinStates(1), MaxStates(MaxStates_), TruncationCutoff(0), EigenvalueCutoff(0), TruncateRelative(false)
    {}
 
+   // For a direct SVD, drop multiplets whose norm is at roundoff relative
+   // to the total norm. A cumulative weight test can lose amplitudes as
+   // large as sqrt(epsilon) when the retained weight rounds to the total.
+   static StatesInfo NumericalRank()
+   {
+      constexpr double Tol = 16 * std::numeric_limits<double>::epsilon();
+      StatesInfo Result(std::numeric_limits<int>::max());
+      Result.TruncateRelative = true;
+      Result.TruncationCutoff = -1;
+      Result.EigenvalueCutoff = Tol * Tol;
+      return Result;
+   }
+
    // helper function that returns true if the configuration of the StatesInfo is such that
    // we want to keep eigenvalues that are exactly zero
    bool KeepZeroEigenvalues() const { return TruncationCutoff < 0 && EigenvalueCutoff < 0; }
