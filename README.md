@@ -14,6 +14,9 @@ worked examples using `--orthogonal` and `--penalty`.
 See [Comparing states with mp-trace-distance](docs/trace-distance.md) for
 finite pure states and how to compare infinite MPS with different unit cells.
 
+See [Reflecting a finite wavefunction](docs/finite-reflection.md) for
+signed overlaps, local reflection operators and the fermionic phase.
+
 See [Mixed canonicalization of an infinite MPS](docs/mixed-canonical.md)
 for the default `mp-iapply` algorithm, its numerical limits and the
 `--legacy-canonical` option.

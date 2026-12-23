@@ -24,6 +24,7 @@
 #include "common/statistics.h"
 #include "wavefunction/operator_actions.h"
 #include "linearalgebra/arpack_wrapper.h"
+#include <optional>
 
 // utility functions
 
@@ -303,19 +304,42 @@ get_right_transfer_eigenvector(LinearWavefunction const& Psi1, LinearWavefunctio
    return get_right_transfer_eigenvector(Psi1, Psi2, QShift, ProductMPO::make_identity(ExtractLocalBasis(Psi1), InitialGuess.TransformsAs()), InitialGuess, tol, Verbose);
 }
 
+namespace
+{
+std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
+solve_transfer_pair(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift,
+                    ProductMPO const& StringOp, double tol, std::optional<double> UnityEpsilon, int Verbose)
+{
+   constexpr double MatchTol = 1E-10;
+   constexpr double RetryTol = 1E-14;
+   std::complex<double> eLeft, eRight;
+   MatrixOperator Left, Right;
+   for (;;)
+   {
+      std::tie(eLeft, Left) = get_left_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
+      if (UnityEpsilon && std::abs(std::abs(eLeft) - 1.0) > *UnityEpsilon)
+         return std::make_tuple(eLeft, MatrixOperator(), MatrixOperator());
+
+      std::tie(eRight, Right) = get_right_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
+      if (tol <= RetryTol || std::abs(eLeft - std::conj(eRight)) < MatchTol)
+         break;
+
+      // Two loose solves can converge to the same mode and still disagree
+      // at the matching tolerance. Retry once at the default accuracy.
+      tol = RetryTol;
+   }
+   CHECK(std::abs(eLeft - std::conj(eRight)) < MatchTol)(eLeft)(eRight);
+   Right *= 1.0 / norm_frob(Right);
+   Left *= 1.0 / inner_prod(delta_shift(Right, QShift), Left);
+   return std::make_tuple(eLeft, Left, Right);
+}
+}
+
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
 get_transfer_eigenpair(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift,
                        ProductMPO const& StringOp, double tol, int Verbose)
 {
-   std::complex<double> eLeft, eRight;
-   MatrixOperator Left, Right;
-   std::tie(eLeft, Left) = get_left_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
-   std::tie(eRight, Right) = get_right_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
-   CHECK(norm_frob(eLeft-conj(eRight)) < 1E-10)(eLeft)(eRight);
-   // normalize
-   Right *= 1.0 / norm_frob(Right);
-   Left *= 1.0 / inner_prod(delta_shift(Right, QShift), Left);
-   return std::make_tuple(eLeft, Left, Right);
+   return solve_transfer_pair(Psi1, Psi2, QShift, StringOp, tol, std::nullopt, Verbose);
 }
 
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
@@ -341,22 +365,7 @@ std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
 get_transfer_unit_eigenpair(LinearWavefunction const& Psi1, LinearWavefunction const& Psi2, QuantumNumber const& QShift,
                             ProductMPO const& StringOp, double tol, double UnityEpsilon, int Verbose)
 {
-   std::complex<double> eLeft, eRight;
-   MatrixOperator Left, Right;
-
-   std::tie(eLeft, Left) = get_left_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
-
-   // If the norm of the left eigenvalue is less than one, return early.
-   if (std::abs(std::abs(eLeft) - 1.0) > UnityEpsilon)
-      return std::make_tuple(eLeft, MatrixOperator(), MatrixOperator());
-
-   std::tie(eRight, Right) = get_right_transfer_eigenvector(Psi1, Psi2, QShift, StringOp, tol, Verbose);
-
-   CHECK(norm_frob(eLeft-conj(eRight)) < 1E-10)(eLeft)(eRight);
-   // normalize
-   Right *= 1.0 / norm_frob(Right);
-   Left *= 1.0 / inner_prod(delta_shift(Right, QShift), Left);
-   return std::make_tuple(eLeft, Left, Right);
+   return solve_transfer_pair(Psi1, Psi2, QShift, StringOp, tol, UnityEpsilon, Verbose);
 }
 
 std::tuple<std::complex<double>, MatrixOperator, MatrixOperator>
