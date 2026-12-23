@@ -118,7 +118,10 @@ void EigenvaluesComplex(int Size, std::complex<double>* Data,
    std::complex<double> WorkSize;
    Fortran::integer LWork = -1;
    LAPACK::zgehrd(Size, ilo, ihi, Data, LeadingDim, Tau, &WorkSize, -1, info);
-   LWork = Fortran::integer(WorkSize.real());
+   CHECK(info == 0)("LAPACK::zgehrd workspace query")(info);
+   // When balancing isolates all eigenvalues, some LAPACK versions return
+   // 1 for the active block but still require LWORK >= N on the actual call.
+   LWork = std::max<Fortran::integer>(Size, Fortran::integer(WorkSize.real()));
    std::complex<double>* Work = new std::complex<double>[LWork];
    // do the actual call
    LAPACK::zgehrd(Size, ilo, ihi, Data, LeadingDim, Tau, Work, LWork, info);
