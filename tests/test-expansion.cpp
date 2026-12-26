@@ -96,7 +96,7 @@ void single_channel_test(bool Left, PostExpansionAlgorithm Algo)
    require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,Name+" preserves the input");
 }
 
-void rsvd_residual_test(bool Left)
+void projected_residual_test(bool Left, PostExpansionAlgorithm Algo)
 {
    auto P = null_basis(4), B = null_basis(6);
    VectorBasis V(P.GetSymmetryList());
@@ -121,14 +121,48 @@ void rsvd_residual_test(bool Left)
    // if its kept component were counted in the small SVD.
    auto Original = C;
    TruncationInfo Info;
-   auto Algo = PostExpansionAlgorithm::RSVD;
    auto Lambda = Left
       ? TruncateExpandBasis1(C,Env,H,Env,Algo,StatesInfo(1),{1,0},Info,{2,1.})
       : TruncateExpandBasis2(C,Env,H,Env,Algo,StatesInfo(1),{1,0},Info,{2,1.});
-   auto Name = std::string(Left ? "left" : "right") + " rank-deficient RSVD";
+   auto Name = std::string(Left ? "left" : "right") + " rank-deficient " + Algo.Name();
+   require(Info.TruncationError() == 0.,Name+" reports no truncation");
    require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,Name+" state accounting");
    require(norm_frob((Left ? prod(Lambda,C) : prod(C,Lambda))-Original) < 1e-12,Name+" preserves the input");
    require(std::abs(norm_frob(C[1])-1.) < 1e-12,Name+" keeps the leading residual direction");
+}
+
+void mixing_scale_test(bool Left, double Scale, double Ratio = 2.)
+{
+   // C has Schmidt values Ratio*s and s. Keeping one state leaves weight
+   // s^2 for the mixer, directed along |1> + |2>. In the complement
+   // the mixed density is s^2 times [[1.5,0.5],[0.5,0.5]].
+   auto P = null_basis(3), B = null_basis(3);
+   VectorBasis V(P.GetSymmetryList()), W(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   W.push_back(QuantumNumber(P.GetSymmetryList()),2);
+   StateComponent C(P,Left ? W : V,Left ? V : W);
+   for (int n = 0; n < 2; ++n)
+   {
+      LinearAlgebra::Matrix<std::complex<double>> Block(Left ? 2 : 1,Left ? 1 : 2,0.);
+      Block(Left ? n : 0,Left ? 0 : n) = (n == 0 ? Ratio : 1.)*Scale;
+      C[n](0,0) = Block;
+   }
+   StateComponent E(B,V,V), F(B,W,W);
+   E[1] = MatrixOperator::make_identity(V);
+   F[1] = MatrixOperator::make_identity(W);
+   SimpleOperator X(P,P);
+   X(0,1) = X(1,0) = X(0,2) = X(2,0) = 1.;
+   OperatorComponent H(P,B,B);
+   H(1,1) = X;
+   TruncationInfo Info;
+   if (Left)
+      TruncateExpandBasis1(C,F,H,E,PostExpansionAlgorithm::Mixing,StatesInfo(1),{1,0},Info,{});
+   else
+      TruncateExpandBasis2(C,E,H,F,PostExpansionAlgorithm::Mixing,StatesInfo(1),{1,0},Info,{});
+   require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,"scaled mixing state count");
+   double const CosPiOver8 = std::sqrt(0.5 + std::sqrt(2.)/4.);
+   require(std::abs(norm_frob(C[1])-CosPiOver8) < 1e-11,
+           "mixing uses the absolute discarded weight at every scale");
 }
 
 void mixing_channel_test()
@@ -167,7 +201,7 @@ void mixing_channel_test()
            "mixing keeps the leading direction of the projected Hamiltonian action");
 }
 
-void zero_mixing_test(bool Left)
+void zero_mixing_test(bool Left, bool Roundoff)
 {
    auto P = null_basis(2), B = null_basis(4);
    VectorBasis V(P.GetSymmetryList());
@@ -179,6 +213,12 @@ void zero_mixing_test(bool Left)
    H(0,0) = H(3,3) = SimpleOperator::make_identity(P);
    SimpleOperator Project(P,P);
    Project(1,1) = 1.;
+   if (Roundoff)
+   {
+      // A projection error at roundoff level must not be normalized to unit weight.
+      Project(0,0) = 1.;
+      Project(0,1) = Project(1,0) = 1e-18;
+   }
    H(1,1) = H(2,2) = Project;
    auto Original = C;
    TruncationInfo Info;
@@ -250,8 +290,14 @@ void growth_tests()
    mixing_channel_test();
    for (bool Left : {false,true})
    {
-      rsvd_residual_test(Left);
-      zero_mixing_test(Left);
+      projected_residual_test(Left,PostExpansionAlgorithm::RSVD);
+      projected_residual_test(Left,PostExpansionAlgorithm::Mixing);
+      for (double Scale : {1., 1e-4, 1e-10})
+         mixing_scale_test(Left,Scale);
+      // This discarded weight is lost in TotalWeight - KeptWeight.
+      mixing_scale_test(Left,1e-9,1e9);
+      zero_mixing_test(Left,false);
+      zero_mixing_test(Left,true);
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
       {
          single_channel_test(Left,Algo);
