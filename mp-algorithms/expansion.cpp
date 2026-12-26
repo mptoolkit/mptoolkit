@@ -30,6 +30,7 @@
 #include "common/environment.h"
 #include "tensor/tensor_eigen.h"
 #include <cctype>
+#include <limits>
 
 double const PrefactorEpsilon = 1e-16;
 
@@ -357,6 +358,26 @@ PostExpansionRequest::Count(StatesInfo const& States, TruncationInfo const& Info
    return Extra;
 }
 
+// X enters the mixed density matrix alongside C, so its squared norm
+// needs the absolute discarded weight. Sum the tail directly at the
+// call site to avoid cancellation between the total and kept weights.
+static bool
+ScaleMixingTerm(MatrixOperator& X, double SampleNorm, double Weight, TruncationInfo const& Info)
+{
+   // Do not promote projection noise to a finite density contribution.
+   // Use the unprojected sample as the scale, since the Hamiltonian and
+   // the centre tensor can be rescaled independently.
+   double const Norm = norm_frob(X);
+   if (!(Norm > 64 * std::numeric_limits<double>::epsilon() * SampleNorm))
+      return false;
+   if (Weight <= 0)
+      Weight = Info.SmallestKeptEigenvalue();
+   if (!(Weight > 0))
+      return false;
+   X *= std::sqrt(Weight) / Norm;
+   return true;
+}
+
 // The SVD of C determines how many states to retain. The mixed SVD chooses
 // the basis, but its oversampled vectors must not increase the retained count.
 static std::vector<EigenInfo>
@@ -422,6 +443,7 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // The embedding matrix replaces the E matrix elements; the contraction is otherwise the same as a Hamiltonian-vector
       // multiply of the wavefunction.
       StateComponent RNull = operator_prod_inner(W*P*H, Ms, C, herm(RightHam));
+      double const SampleNorm = Algo == PostExpansionAlgorithm::Mixing ? norm_frob(RNull) : 0.;
 
       // project out the kept states
       RNull = RNull - scalar_prod(RNull, herm(R)) * R;
@@ -430,6 +452,11 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // do the QR *after* projecting out R.  Otherwise we would be doing rangefinding onto the leading
       // singular values including the kept states.
       OrthogonalizeBasis1_LQ(RNull);
+
+      // A rank-deficient sample can acquire kept directions during
+      // orthogonalization. Remove them before either small SVD.
+      if (Algo != PostExpansionAlgorithm::RangeFinding)
+         RNull = RNull - scalar_prod(RNull, herm(R)) * R;
 
       if (Algo == PostExpansionAlgorithm::RangeFinding)
       {
@@ -440,33 +467,25 @@ TruncateExpandBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // Weight the mixing term by the discarded weight of C.
-         double Trunc = Info.TruncationError();
-         if (Trunc == 0)
-            Trunc = Info.SmallestKeptEigenvalue();
-         // Project the same Hamiltonian action as in RSVD. The individual
-         // MPO channels need not be Hermitian even when their sum is.
          StateComponent D = contract_from_right(herm(W*P*H), RNull, RightHam, herm(C));
-         // D is k x (w*m). For D = L Q, the isometry Q^dagger in
-         // D^dagger RNull drops out of the right reduced density matrix.
-         MatrixOperator X = LQ_Factorize(ReshapeBasis2(D)).first;
-         StateComponent XNull = herm(X) * RNull;
-         X = ReshapeBasis2(XNull);
-         if (double Norm = norm_frob(X); Norm > 0)
-            X *= std::sqrt(Trunc)/Norm;
-         MatrixOperator CX = tensor_col_sum(CMat, X);
-         CMatSVD ExpandDM(CX, CMatSVD::Right);
-         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
-         MatrixOperator QExpand = ExpandDM.ConstructRightVectors(KeptStates.begin(), KeptStates.end());
-         R = ReshapeFromBasis2(QExpand, C.LocalBasis(), C.Basis2());
+         if (!D.is_null())
+         {
+            // D = X Q. The isometry drops out of the mixed density.
+            MatrixOperator X = LQ_Factorize(ReshapeBasis2(D)).first;
+            StateComponent XNull = herm(X) * RNull;
+            X = ReshapeBasis2(XNull);
+            if (ScaleMixingTerm(X, SampleNorm, DensitySigma(DMPivot, DM.end()), Info))
+            {
+               MatrixOperator CX = tensor_col_sum(CMat, X);
+               CMatSVD ExpandDM(CX, CMatSVD::Right);
+               auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
+               MatrixOperator QExpand = ExpandDM.ConstructRightVectors(KeptStates.begin(), KeptStates.end());
+               R = ReshapeFromBasis2(QExpand, C.LocalBasis(), C.Basis2());
+            }
+         }
       }
       else if (Algo == PostExpansionAlgorithm::RSVD)
       {
-         // For rank-deficient samples, LQ can complete the basis with
-         // directions in the kept span. Project again so the small SVD
-         // ranks the residual. The final orthogonalization cannot recover
-         // a direction already discarded here.
-         RNull = RNull - scalar_prod(RNull, herm(R)) * R;
          StateComponent D = contract_from_right(herm(W*P*H), RNull, RightHam, herm(C));
          MatrixOperator X = ReshapeBasis2(D);
          CMatSVD ExpandDM(X, CMatSVD::Left);
@@ -588,6 +607,7 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // The embedding matrix replaces the F matrix elements; the contraction is otherwise the same as a Hamiltonian-vector
       // multiply of the wavefunction.
       StateComponent LNull = operator_prod_inner(H*herm(P)*W, LeftHam, C, herm(Ms));
+      double const SampleNorm = Algo == PostExpansionAlgorithm::Mixing ? norm_frob(LNull) : 0.;
 
       // Project out the kept states
       LNull = LNull - L * scalar_prod(herm(L), LNull);
@@ -598,6 +618,11 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       // LNull is now (dm) x 2k orthogonal, and is the sample space for the expansion vectors
       OrthogonalizeBasis2_QR(LNull); // throw away the 'R', we don't need it
 
+      // A rank-deficient sample can acquire kept directions during
+      // orthogonalization. Remove them before either small SVD.
+      if (Algo != PostExpansionAlgorithm::RangeFinding)
+         LNull = LNull - L * scalar_prod(herm(L), LNull);
+
       if (Algo == PostExpansionAlgorithm::RangeFinding)
       {
          Info.ExtraStates_ = LNull.Basis2().total_dimension();
@@ -607,31 +632,25 @@ TruncateExpandBasis2(StateComponent& C, StateComponent const& LeftHam, OperatorC
       }
       else if (Algo == PostExpansionAlgorithm::Mixing)
       {
-         // Weight the mixing term by the discarded weight of C.
-         double Trunc = Info.TruncationError();
-         if (Trunc == 0)
-            Trunc = Info.SmallestKeptEigenvalue();
-         // In the mixing strategy, we construct the SVD of the combined CMat with the 3S term
          StateComponent D = contract_from_left(H*herm(P)*W, herm(LNull), LeftHam, C);
-         MatrixOperator X = ReshapeBasis2(D);
-         X = LQ_Factorize(X).first;
-         StateComponent XNull = LNull * X;
-         X = ReshapeBasis1(XNull);
-         if (double Norm = norm_frob(X); Norm > 0)
-            X *= std::sqrt(Trunc)/Norm;
-         MatrixOperator CX = tensor_row_sum(CMat, X);
-         CMatSVD ExpandDM(CX, CMatSVD::Left);
-         auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
-         MatrixOperator QExpand = ExpandDM.ConstructLeftVectors(KeptStates.begin(), KeptStates.end());
-         L = ReshapeFromBasis1(QExpand, C.LocalBasis(), C.Basis1());
+         if (!D.is_null())
+         {
+            // D = X Q. The isometry drops out of the mixed density.
+            MatrixOperator X = LQ_Factorize(ReshapeBasis2(D)).first;
+            StateComponent XNull = LNull * X;
+            X = ReshapeBasis1(XNull);
+            if (ScaleMixingTerm(X, SampleNorm, DensitySigma(DMPivot, DM.end()), Info))
+            {
+               MatrixOperator CX = tensor_row_sum(CMat, X);
+               CMatSVD ExpandDM(CX, CMatSVD::Left);
+               auto KeptStates = SelectMixedStates(ExpandDM, ExtraStates, ExtraStatesPerSector, Info);
+               MatrixOperator QExpand = ExpandDM.ConstructLeftVectors(KeptStates.begin(), KeptStates.end());
+               L = ReshapeFromBasis1(QExpand, C.LocalBasis(), C.Basis1());
+            }
+         }
       }
       else if (Algo == PostExpansionAlgorithm::RSVD)
       {
-         // For rank-deficient samples, QR can complete the basis with
-         // directions in the kept span. Project again so the small SVD
-         // ranks the residual. The final orthogonalization cannot recover
-         // a direction already discarded here.
-         LNull = LNull - L * scalar_prod(herm(L), LNull);
          StateComponent D = contract_from_left(H*herm(P)*W, herm(LNull), LeftHam, C);
          MatrixOperator X = ReshapeBasis2(D);
 
