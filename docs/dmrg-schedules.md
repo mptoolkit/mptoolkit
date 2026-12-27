@@ -104,6 +104,17 @@ Use `-d` to filter **individual** weights that you regard as numerical
 zeros. Many small weights can add up to more than `r`. Either `-m` or
 `-d` can therefore stop truncation before the accuracy goal is met.
 
+The toolkit sums discarded weights from the small end of the spectrum.
+For a direct SVD, a singular value of `1e-9` has weight `1e-18` in an
+Abelian sector. It survives `-r 0 -d 1e-24` if there is room under the cap,
+even when adding its weight to the leading weight rounds back to one.
+If the cap forces it out, it still contributes to the reported loss.
+
+With `-r 0 -d 0` even positive roundoff weights can fill the bond.
+Use a positive individual cutoff to filter them. A density matrix
+diagonalization can lose small eigenvalues before selection, so its
+useful precision can differ from that of a direct SVD.
+
 ### When should a small bond grow?
 
 Post-expansion serves two purposes. The proportional allowance gives the

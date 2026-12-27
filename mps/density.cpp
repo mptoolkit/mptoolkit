@@ -420,6 +420,12 @@ void UpdateKeepList(KeepListType& KeepList,
       }
    }
 
+   // A forced state may have accounted for almost the entire tail.
+   // Recompute the remaining loss once instead of subtracting its weight.
+   Info.DiscardedWeight_ = 0;
+   for (auto const& State : DiscardStates)
+      Info.DiscardedWeight_ += std::max(State.Weight(), 0.0);
+
    // Now construct the new KeepList.
    KeepList.clear();
    for (StatesListType::const_iterator I = KeepStates.begin(); I != KeepStates.end(); ++I)

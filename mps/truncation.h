@@ -24,8 +24,11 @@
 #if !defined(MPTOOLKIT_MPS_TRUNCATION_H)
 #define MPTOOLKIT_MPS_TRUNCATION_H
 
-#include <limits>
+#include <algorithm>
 #include <iostream>
+#include <iterator>
+#include <limits>
+#include <vector>
 #include <quantumnumbers/quantumnumber.h>
 
 // Structure to hold information on a particular density matrix eigenstate,
@@ -142,8 +145,7 @@ struct StatesInfo
    {}
 
    // For a direct SVD, drop multiplets whose norm is at roundoff relative
-   // to the total norm. A cumulative weight test can lose amplitudes as
-   // large as sqrt(epsilon) when the retained weight rounds to the total.
+   // to the total norm. Apply only the individual weight cutoff.
    static StatesInfo NumericalRank()
    {
       constexpr double Tol = 16 * std::numeric_limits<double>::epsilon();
@@ -187,6 +189,7 @@ struct TruncationInfo
 {
    double TotalWeight_;
    double KeptWeight_;
+   double DiscardedWeight_ = 0;
    int TotalStates_;
    int KeptStates_;
    int ExtraStates_;
@@ -202,6 +205,10 @@ struct TruncationInfo
 
    // return the weight of the states that were kept
    double KeptWeight() const { return KeptWeight_; }
+
+   // A resolved singular value can have a square too small to change
+   // the total weight. Store the sum of omitted weights independently.
+   double DiscardedWeight() const { return DiscardedWeight_; }
 
    // return the total number of states that were considered
    int TotalStates() const { return TotalStates_; }
@@ -219,8 +226,10 @@ struct TruncationInfo
    double KeptEntropy() const { return KeptEntropy_; }
 
    // return the normalized truncation error
-   double TruncationError() const { return TotalWeight_ < std::numeric_limits<double>::epsilon() ? 0.0 :
-      1.0 - KeptWeight_ / TotalWeight_; }
+   double TruncationError() const
+   {
+      return TotalWeight_ > 0 ? DiscardedWeight_ / TotalWeight_ : 0.0;
+   }
 
    // return the smallest eigenvalue of the kept states
    double SmallestKeptEigenvalue() const { return SmallestKeptEigenvalue_; }
@@ -298,7 +307,8 @@ double DensityEntropy(FwdIter first, FwdIter last, double EigenSum, bool Base2 =
       DensityEntropyBaseE(first, last, EigenSum);
 }
 
-// functor to get the normalized truncation error of a set of eigenvalues
+// Estimate from the kept range alone. For small losses use the full
+// spectrum and TruncationInfo::TruncationError() instead.
 template <typename FwdIter>
 double DensityTruncation(FwdIter first, FwdIter last, double EigenSum)
 {
@@ -314,38 +324,91 @@ double DensityTruncation(FwdIter first, FwdIter last, double EigenSum)
    return 1.0 - E/EigenSum;
 }
 
+namespace TruncationDetail
+{
+// Discard the compulsory tail first, then as many additional states as
+// the budget permits. Sum from the small end, including multiplet degrees.
+// A negative density eigenvalue from roundoff cannot cancel a positive loss.
+template <typename FwdIter>
+int TailCut(FwdIter first, FwdIter last, int Count, int Limit, int Minimum,
+            double Budget, double& Discarded)
+{
+   Discarded = 0;
+   auto discard = [&](double Weight)
+   {
+      double const Next = Discarded + std::max(Weight, 0.0);
+      if (Count <= Minimum || (Count <= Limit && Next > Budget))
+         return false;
+      Discarded = Next;
+      --Count;
+      return true;
+   };
+
+   if constexpr (std::bidirectional_iterator<FwdIter>)
+   {
+      while (last != first)
+         if (!discard((--last)->Weight()))
+            break;
+   }
+   else
+   {
+      // Preserve the forward-iterator interface. The usual density and
+      // SVD spectra are vectors and need no temporary storage.
+      std::vector<double> Weights;
+      Weights.reserve(Count);
+      for (; first != last; ++first)
+         Weights.push_back(first->Weight());
+      for (auto I = Weights.rbegin(); I != Weights.rend(); ++I)
+         if (!discard(*I))
+            break;
+   }
+   return Count;
+}
+
+template <typename FwdIter>
+FwdIter Select(FwdIter first, FwdIter last, StatesInfo const& States,
+               TruncationInfo& Info, bool Relative)
+{
+   Info = TruncationInfo();
+   Info.TotalWeight_ = DensitySigma(first, last);
+   Info.TotalStates_ = std::distance(first, last);
+   Info.TotalEntropy_ = DensityEntropy(first, last, Info.TotalWeight_);
+   double const Scale = Relative ? Info.TotalWeight_ : 1.0;
+   double const Cutoff = Scale * std::max(States.EigenvalueCutoff, 0.0);
+   double const Budget = States.TruncationCutoff < 0 ? -1.0 : Scale * States.TruncationCutoff;
+
+   // The individual cutoff stops at the first failing multiplet. When
+   // ordered by eigenvalue, multiplet weights need not be decreasing.
+   int Limit = 0;
+   for (auto I = first; I != last; ++I)
+   {
+      double const Weight = I->Weight();
+      bool const Eligible = Weight > Cutoff || (Weight == 0 && States.KeepZeroEigenvalues());
+      if (Limit >= States.MinStates && (Limit >= States.MaxStates || !Eligible))
+         break;
+      ++Limit;
+   }
+   Info.KeptStates_ = TailCut(first, last, Info.TotalStates_, Limit, States.MinStates,
+                              Budget, Info.DiscardedWeight_);
+   for (int i = 0; i < Info.KeptStates_; ++i, ++first)
+   {
+      Info.KeptWeight_ += first->Weight();
+      Info.KeptEntropy_ += first->Entropy(Info.TotalWeight_);
+      Info.SmallestKeptEigenvalue_ = first->Weight();
+   }
+   if (first != last)
+      Info.LargestDiscardedEigenvalue_ = first->Weight();
+   return first;
+}
+} // namespace TruncationDetail
+
 // Truncate to the given truncation error, normalized to norm 1
 template <typename FwdIter>
 FwdIter
 TruncateFixTruncationErrorRelative(FwdIter first, FwdIter last,
                                    StatesInfo const& States, TruncationInfo& Info)
 {
-   Info.TotalWeight_ = DensitySigma(first, last);
-   Info.TotalStates_ = std::distance(first, last);
-   Info.TotalEntropy_ = DensityEntropy(first, last, Info.TotalWeight_);
-   Info.KeptStates_ = 0;
-   Info.ExtraStates_ = 0;
-   Info.KeptWeight_ = 0;
-   Info.KeptEntropy_ = 0;
-   Info.SmallestKeptEigenvalue_ = 0;
-   double const RequiredSigma = Info.TotalWeight_ * (1.0 - States.TruncationCutoff);
-   double const RequiredWeight = Info.TotalWeight_ * States.EigenvalueCutoff;
-   while (first != last && (Info.KeptStates_ < States.MinStates ||
-                            (first->Weight() > RequiredWeight &&
-                             Info.KeptWeight_ < RequiredSigma &&
-                             Info.KeptStates_ < States.MaxStates)))
-   {
-      ++Info.KeptStates_;
-      Info.KeptWeight_ += first->Weight();
-      Info.KeptEntropy_ += first->Entropy(Info.TotalWeight_);
-      Info.SmallestKeptEigenvalue_ = first->Weight();
-      ++first;
-   }
-   if (first == last)
-      Info.LargestDiscardedEigenvalue_ = 0;
-   else
-      Info.LargestDiscardedEigenvalue_ = first->Weight();
-   return first;
+   return TruncationDetail::Select(first, last, States, Info, true);
 }
 
 // Truncate to the given truncation error, absolute normalization
@@ -354,32 +417,7 @@ FwdIter
 TruncateFixTruncationErrorAbsolute(FwdIter first, FwdIter last,
                                    StatesInfo const& States, TruncationInfo& Info)
 {
-   Info.TotalWeight_ = DensitySigma(first, last);
-   Info.TotalStates_ = std::distance(first, last);
-   Info.TotalEntropy_ = DensityEntropy(first, last, Info.TotalWeight_);
-   Info.KeptStates_ = 0;
-   Info.ExtraStates_ = 0;
-   Info.KeptWeight_ = 0;
-   Info.KeptEntropy_ = 0;
-   Info.SmallestKeptEigenvalue_ = 0;
-   double const RequiredSigma = Info.TotalWeight_ - States.TruncationCutoff;
-   double const RequiredWeight = States.EigenvalueCutoff;
-   while (first != last && (Info.KeptStates_ < States.MinStates ||
-                            (first->Weight() > RequiredWeight &&
-                             Info.KeptWeight_ < RequiredSigma &&
-                             Info.KeptStates_ < States.MaxStates)))
-   {
-      ++Info.KeptStates_;
-      Info.KeptWeight_ += first->Weight();
-      Info.KeptEntropy_ += first->Entropy(Info.TotalWeight_);
-      Info.SmallestKeptEigenvalue_ = first->Weight();
-      ++first;
-   }
-   if (first == last)
-      Info.LargestDiscardedEigenvalue_ = 0;
-   else
-      Info.LargestDiscardedEigenvalue_ = first->Weight();
-   return first;
+   return TruncationDetail::Select(first, last, States, Info, false);
 }
 
 template <typename FwdIter>
