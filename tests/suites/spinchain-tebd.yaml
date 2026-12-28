@@ -3,6 +3,19 @@ version: 0
 imports:
   - ../recipes/mptoolkit-probes.yaml
 
+recipes:
+  itdvp_initial_error:
+    probe: >-
+      mp-itdvp -w psi -t 0.05 -n 0 --neps 4
+      -H "lat:sum_unit(sites=2,0.5*Sx(0)+2*Sx(0)*Sx(1)+3*Sx(0)*Sx(2)+4*Sx(0)*Sx(3))"
+    extract:
+      line_pattern:
+        pattern: >-
+          Timestep=0 Time=%(float) MaxStates=%(int) E=%(float)
+          Eps1SqSum=%(float:one) Eps2SqSum=%(float:two)
+          Eps3SqSum=%(float:three) Eps4SqSum=%(float:four)
+        capture: "{term}"
+
 fixtures:
   lat:
     run: spinchain-u1 -o lat
@@ -1070,6 +1083,34 @@ tests:
       - info_text: {state: out.b0.2, contains: "Unit cell size = 6"}
       # The fields on sites 0 and 3 cancel on the Neel state at every time.
       - info_log_amplitude: {state: out.b0.2, approx: 1.2, abs: 1e-12}
+
+  itdvp_resolves_error_terms_across_unit_cells:
+    use: infinite_upup2
+    # The term spanning k sites flips the endpoints with amplitude k/4.
+    # Each spin configuration is orthogonal to all the others.
+    expect:
+      - itdvp_initial_error: {term: one, approx: 0.0625, abs: 1e-12}
+      - itdvp_initial_error: {term: two, approx: 0.25, abs: 1e-12}
+      - itdvp_initial_error: {term: three, approx: 0.5625, abs: 1e-12}
+      - itdvp_initial_error: {term: four, approx: 1.0, abs: 1e-12}
+
+  itdvp_error_measurements_leave_the_evolution_unchanged:
+    use: infinite_neel2
+    # Force the time-dependent environment updates with a constant Hamiltonian.
+    # The two-site Neel cell has energy -1/2. Post-expansion adds null directions
+    # that the diagnostic SVD must not feed back into the next step.
+    steps:
+      - run: mp-itdvp -w psi -H "lat:(1+0*t)*H_J1" -t 0.05 -n 6 -s 6 -m 16 -d 1e-12 --pre fullsvd --post fullsvd -c triplejump4 --magnus 4 -o control
+        outputs: {control: control.t0.30}
+      - run: mp-itdvp -w psi -H "lat:(1+0*t)*H_J1" -t 0.05 -n 6 -s 6 -m 16 -d 1e-12 --pre fullsvd --post fullsvd -c triplejump4 --magnus 4 --epsilon -o measured
+        outputs: {measured: measured.t0.30}
+      - run: mp-itdvp -w psi -H "lat:(1+0*t)*H_J1" -t 0.05 -n 6 -s 6 -m 16 -d 1e-12 --pre fullsvd --post fullsvd -c triplejump4 --magnus 4 --neps 4 -o higher
+        outputs: {higher: higher.t0.30}
+    expect:
+      - imoments_real: {state: measured.t0.30, operator: "lat:H_J1", approx: -0.5, abs: 1e-6}
+      - imoments_real: {state: higher.t0.30, operator: "lat:H_J1", approx: -0.5, abs: 1e-6}
+      - ioverlap_sector_mag: {psi1: control.t0.30, psi2: measured.t0.30, approx: 1.0, abs: 1e-9}
+      - ioverlap_sector_mag: {psi1: control.t0.30, psi2: higher.t0.30, approx: 1.0, abs: 1e-9}
 
   itdvp_identity_updates_beta_and_operator:
     use: infinite_neel2_itdvp_identity
