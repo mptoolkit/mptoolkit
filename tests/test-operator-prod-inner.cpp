@@ -60,6 +60,33 @@ void check(std::string const& name, OperatorComponent const& w, StateComponent c
       throw std::runtime_error(name+" disagrees with the channel sum");
 }
 
+void zero_channels()
+{
+   SymmetryList sym("Sz:U(1)");
+   QuantumNumber zero(sym), plus(sym,"1"), minus(sym,"-1");
+   auto p = basis({minus,zero,plus}), vacuum = basis({zero}), channels = basis({minus,plus});
+   auto const id = OperatorComponent::make_identity(p);
+   OperatorComponent row(p,vacuum,channels), col(p,channels,vacuum);
+
+   // The identity must stay at its offset even when every other channel is zero.
+   auto const left = tensor_row_sum(row,id), right = tensor_row_sum(id,row);
+   auto const top = tensor_col_sum(col,id), bottom = tensor_col_sum(id,col);
+   auto const first = basis({minus,plus,zero}), last = basis({zero,minus,plus});
+   if (left.Basis2() != first || right.Basis2() != last ||
+       norm_frob(left(0,2)-id(0,0)) != 0 || norm_frob(right(0,0)-id(0,0)) != 0)
+      throw std::runtime_error("Row concatenation lost zero MPO columns");
+   if (top.Basis1() != first || bottom.Basis1() != last ||
+       norm_frob(top(2,0)-id(0,0)) != 0 || norm_frob(bottom(0,0)-id(0,0)) != 0)
+      throw std::runtime_error("Column concatenation lost zero MPO rows");
+
+   auto const both = basis({minus,plus,minus,plus});
+   if (tensor_row_sum(row,row).Basis2() != both || tensor_col_sum(col,col).Basis1() != both)
+      throw std::runtime_error("Concatenating two zero MPO blocks lost channels");
+   if (tensor_row_sum(OperatorComponent(),row).Basis2() != channels ||
+       tensor_col_sum(col,OperatorComponent()).Basis1() != channels)
+      throw std::runtime_error("An uninitialized MPO component changed the joined basis");
+}
+
 void rectangular()
 {
    SymmetryList sym("Null:Null");
@@ -142,6 +169,7 @@ int main()
    try
    {
       randutil::seed(41);
+      zero_channels();
       rectangular();
       charged();
       spin();
