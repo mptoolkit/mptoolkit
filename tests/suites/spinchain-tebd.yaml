@@ -262,7 +262,7 @@ fixtures:
       - ioverlap_real:
           state: "{state_b0p4}"
           psi2: "{parent.state}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
       - ioverlap_imag:
           state: "{state_b0p4}"
@@ -272,7 +272,7 @@ fixtures:
       - ioverlap_mag:
           state: "{state_b0p4}"
           psi2: "{parent.state}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
 
   infinite_neel2_itdvp_time_dependent_imag_magnus4_tau:
@@ -295,7 +295,7 @@ fixtures:
       - ioverlap_real:
           state: "{state_b0p4}"
           psi2: "{parent.state}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
       - ioverlap_imag:
           state: "{state_b0p4}"
@@ -305,7 +305,7 @@ fixtures:
       - ioverlap_mag:
           state: "{state_b0p4}"
           psi2: "{parent.state}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
 
   infinite_neel2_itebd_time_dependent_imag_magnus4_tau:
@@ -1071,6 +1071,30 @@ tests:
           approx: 1.0
           abs: 1e-12
 
+  itdvp_time_dependent_real_time_uses_the_first_forward_interval:
+    use: infinite_neel2
+    steps:
+      - run: mp-itdvp -w psi -H "lat:(1+t)*sum_unit(I(0))" -o out -t 0.1 -n 1 -s 1 -m 1 --pre none --post none
+        outputs: {evolved: out.t0.1}
+    expect:
+      # The two sites accumulate a phase of -(2t + t^2).
+      - ioverlap_real: {psi1: psi, psi2: out.t0.1, approx: 0.97803091472415, abs: 1e-12}
+      - ioverlap_imag: {psi1: psi, psi2: out.t0.1, approx: -0.20845989984610, abs: 1e-12}
+
+  itdvp_triple_jump_matches_the_exact_integral_across_a_restart:
+    use: infinite_neel2
+    steps:
+      # Use a native two-site MPO and multiple left sweeps in the first step.
+      - run: mp-itdvp -w psi -H "lat:(1+i*t)*sum_unit(sites=2,I(0)+I(1))" -o out -t 0-0.1i -n 2 -s 1 -c triplejump4 -m 1 --pre none --post none
+        outputs: {half: out.b0.1, full: out.b0.2}
+      - run: mp-itdvp -w out.b0.1 -o resumed -t 0-0.1i -n 1 -s 1 -c triplejump4 -m 1 --pre none --post none
+        outputs: {resumed: resumed.b0.2}
+    expect:
+      - info_log_amplitude: {state: out.b0.1, approx: -0.21, abs: 1e-12}
+      - info_log_amplitude: {state: out.b0.2, approx: -0.44, abs: 1e-12}
+      - info_log_amplitude: {state: resumed.b0.2, approx: -0.44, abs: 1e-12}
+
+  # For t = -i beta the two identity terms give exp(-2 beta - beta^2).
   itdvp_time_dependent_imaginary_time_tracks_projected_amplitude:
     use:
       psi0: infinite_neel2.state
@@ -1082,7 +1106,7 @@ tests:
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p1}"
-          approx: 0.81464731641141
+          approx: 0.81058424597019
           abs: 1e-12
       - ioverlap_imag:
           psi1: "{psi0}"
@@ -1092,12 +1116,12 @@ tests:
       - ioverlap_mag:
           psi1: "{psi0}"
           psi2: "{beta_0p1}"
-          approx: 0.81464731641141
+          approx: 0.81058424597019
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p2}"
-          approx: 0.64726466707803
+          approx: 0.64403642108314
           abs: 1e-12
       - ioverlap_imag:
           psi1: "{psi0}"
@@ -1107,12 +1131,12 @@ tests:
       - ioverlap_mag:
           psi1: "{psi0}"
           psi2: "{beta_0p2}"
-          approx: 0.64726466707803
+          approx: 0.64403642108314
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p3}"
-          approx: 0.50409022957483
+          approx: 0.50157606906606
           abs: 1e-12
       - ioverlap_imag:
           psi1: "{psi0}"
@@ -1122,12 +1146,12 @@ tests:
       - ioverlap_mag:
           psi1: "{psi0}"
           psi2: "{beta_0p3}"
-          approx: 0.50409022957483
+          approx: 0.50157606906606
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p4}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
       - ioverlap_imag:
           psi1: "{psi0}"
@@ -1137,7 +1161,7 @@ tests:
       - ioverlap_mag:
           psi1: "{psi0}"
           psi2: "{beta_0p4}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
 
   itdvp_time_dependent_imaginary_time_magnus4_respects_custom_timevar:
@@ -1151,22 +1175,22 @@ tests:
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p1}"
-          approx: 0.81464731641141
+          approx: 0.81058424597019
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p2}"
-          approx: 0.64726466707803
+          approx: 0.64403642108314
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p3}"
-          approx: 0.50409022957483
+          approx: 0.50157606906606
           abs: 1e-12
       - ioverlap_real:
           psi1: "{psi0}"
           psi2: "{beta_0p4}"
-          approx: 0.38481214455298
+          approx: 0.38289288597511
           abs: 1e-12
 
   itebd_time_dependent_imaginary_time_magnus4_respects_custom_timevar:
