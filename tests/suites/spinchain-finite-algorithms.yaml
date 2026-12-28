@@ -396,6 +396,20 @@ tests:
           attribute: EvolutionHamiltonian
           equals: "lat:sum_unit(I(0))"
 
+  tdvp_keeps_the_phase_of_an_exact_eigenvector:
+    use: neel4
+    steps:
+      - run: mp-tdvp -w psi -H "lat:sum_unit(I(0))" -o one -t 0.1 --pre none --post none
+        outputs: {one: one.t0.1}
+      - run: mp-tdvp -w psi -H "lat:sum_unit(I(0))" -o two -t 0.1 --two-site
+        outputs: {two: two.t0.1}
+    expect:
+      # Every local Krylov space is one-dimensional. The net phase is -4t.
+      - overlap_real: {psi1: psi, psi2: one.t0.1, approx: 0.92106099400289, abs: 1e-12}
+      - overlap_imag: {psi1: psi, psi2: one.t0.1, approx: -0.38941834230865, abs: 1e-12}
+      - overlap_real: {psi1: psi, psi2: two.t0.1, approx: 0.92106099400289, abs: 1e-12}
+      - overlap_imag: {psi1: psi, psi2: two.t0.1, approx: -0.38941834230865, abs: 1e-12}
+
   tdvp_time_dependent_identity_accepts_magnus4_and_custom_timevar:
     use: neel4_tdvp_time_dependent_identity_tau
     expect:

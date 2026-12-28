@@ -194,6 +194,46 @@ tests:
           approx: 0.1
           abs: 1e-12
 
+  ibc_tdvp_keeps_the_excitation_phase_when_the_window_grows:
+    use: ibc_neel2_plain
+    steps:
+      - run: mp-ibc-apply --window "lat_plain:2*Sx(0)" ibc_plain flip
+        outputs: {initial: flip}
+      - run: mp-ibc-tdvp -w flip -H "lat_plain:4*sum_unit(Sz(0)*Sz(1))" -o fixed -t 0.1 -n 3 -s 3 -m 4 --fixed-window
+        outputs: {fixed: fixed.t0.3}
+      - run: mp-ibc-tdvp -w flip -H "lat_plain:4*sum_unit(Sz(0)*Sz(1))" -o grow -t 0.1 -n 3 -s 1 -m 4 --n-expand 1
+        outputs: {first: grow.t0.1, second: grow.t0.2, full: grow.t0.3}
+      - run: mp-ibc-tdvp -w grow.t0.1 -H "lat_plain:4*sum_unit(Sz(0)*Sz(1))" -o resumed -t 0.1 -n 2 -s 2 -m 4 --n-expand 1
+        outputs: {resumed: resumed.t0.3}
+    expect:
+      # Flipping one spin changes two bonds from -1 to +1. The overlap
+      # with the initial excitation is exp(-4it) for every window size.
+      - ibc_overlap_real: {psi1: flip, psi2: fixed.t0.3, approx: 0.36235775447667, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: flip, psi2: fixed.t0.3, approx: -0.93203908596723, abs: 1e-12}
+      - ibc_overlap_real: {psi1: flip, psi2: grow.t0.3, approx: 0.36235775447667, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: flip, psi2: grow.t0.3, approx: -0.93203908596723, abs: 1e-12}
+      - ibc_overlap_real: {psi1: flip, psi2: resumed.t0.3, approx: 0.36235775447667, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: flip, psi2: resumed.t0.3, approx: -0.93203908596723, abs: 1e-12}
+
+  ibc_tdvp_references_each_background_to_the_origin:
+    use: lat_plain
+    steps:
+      - run: mp-construct -l lat_plain -o up 0.5:0.5
+        outputs: {up: up}
+      - run: mp-construct -l lat_plain -o down -- -0.5:-0.5:-0.5:-0.5
+        outputs: {down: down}
+      - run: mp-ibc-create up down -o wall --boundary-lambda
+        outputs: {wall: wall}
+      - run: >-
+          mp-ibc-tdvp -w wall -H "lat_plain:2*sum_unit(Sz(0))-4*sum_unit(Sz(0)*Sz(1))"
+          -o out -t 0.1 -n 5 -s 5 -m 4 --n-expand 1
+        outputs: {evolved: out.t0.5}
+    expect:
+      # Bulk energies per site are 0 on the left and -2 on the right.
+      # Only the bond crossing the origin contributes, with excess energy 2.
+      - ibc_overlap_real: {psi1: wall, psi2: out.t0.5, approx: 0.54030230586814, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: wall, psi2: out.t0.5, approx: -0.84147098480790, abs: 1e-12}
+
   ibc_tdvp_accepts_time_dependent_window_operator:
     use:
       psi1: ibc_neel2_window_identity.state

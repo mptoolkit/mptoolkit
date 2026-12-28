@@ -46,6 +46,14 @@ struct HEff2
    StateComponent const& F;
 };
 
+// The first sweep has no backward boundary step to cancel the scalar
+// common to the two environments. Subtract its expectation on the bond.
+static double
+BoundaryEnergy(StateComponent const& Left, MatrixOperator const& Lambda, StateComponent const& Right)
+{
+   return std::real(inner_prod(Lambda, HEff2(Left, Right)(Lambda))) / norm_frob_sq(Lambda);
+}
+
 iTDVP::iTDVP(InfiniteWavefunctionLeft const& Psi_, Hamiltonian const& Ham_, iTDVPSettings Settings_)
    : TDVP(Ham_, Settings_),
      GMRESTol(Settings_.GMRESTol), EvolutionSweeps(Settings_.EvolutionSweeps), NEps(Settings_.NEps)
@@ -138,11 +146,9 @@ iTDVP::Canonicalize()
    if (Canonicalized)
       return;
 
+   // The site and bond exponentials already carry the phase in Psi and
+   // accumulate the logarithm of the norm in LogAmplitude.
    PsiCanonical = InfiniteWavefunctionLeft::Construct(Psi, QShift, scalar_prod(LambdaR, herm(LambdaR)), Normalize ? 0.0 : LogAmplitude);
-   std::complex<double> ScaleLog = ProjectedScaleLog;
-   if (Normalize)
-      ScaleLog = std::complex<double>(0.0, ScaleLog.imag());
-   PsiCanonical.scale_log(ScaleLog);
    Canonicalized = true;
 }
 
@@ -299,22 +305,19 @@ iTDVP::EvolveLeft(std::complex<double> Tau)
       HamL = HamLOld;
       HamR = std::deque<StateComponent>(1, delta_shift(BlockHamR, adjoint(QShift)));
 
-      // Only need to back-evolve LambdaR after first sweep.
+      // Restart each trial at the old amplitude. Include the backward
+      // evolution of the boundary bond in the accepted sweep.
+      LogAmplitude = LogAmplitudeOld;
       if (Sweep > 1)
          this->EvolveLambdaRRight(Tau);
-
-      LogAmplitude = LogAmplitudeOld;
+      else
+         HamR.back().front() -= BoundaryEnergy(BlockHamL, LambdaR, HamR.back()) * HamR.back().back();
 
       *C = prod(*C, LambdaR);
 
       this->SweepLeft(Tau);
 
       this->OrthogonalizeLeftmostSite();
-
-      // The tangent-space projection removes the component parallel to the
-      // state, which carries the extensive phase/amplitude density -i E Tau.
-      if (Sweep == EvolutionSweeps)
-         ProjectedScaleLog += -I * E * Tau;
 
       if (Verbose > 0)
       {
@@ -390,22 +393,18 @@ iTDVP::EvolveRight(std::complex<double> Tau)
       HamL = std::deque<StateComponent>(1, delta_shift(BlockHamL, QShift));
       HamR = HamROld;
 
-      // Only need to back-evolve LambdaR after first sweep.
+      // As in EvolveLeft, reset before the boundary step.
+      LogAmplitude = LogAmplitudeOld;
       if (Sweep > 1)
          this->EvolveLambdaRLeft(Tau);
-
-      LogAmplitude = LogAmplitudeOld;
+      else
+         HamL.front().back() -= BoundaryEnergy(HamL.front(), LambdaR, BlockHamR) * HamL.front().front();
 
       *C = prod(LambdaR, *C);
 
       this->SweepRight(Tau);
 
       this->OrthogonalizeRightmostSite();
-
-      // The tangent-space projection removes the component parallel to the
-      // state, which carries the extensive phase/amplitude density -i E Tau.
-      if (Sweep == EvolutionSweeps)
-         ProjectedScaleLog += -I * E * Tau;
 
       if (Verbose > 0)
       {
@@ -960,8 +959,6 @@ iTDVP::UpdateHamiltonianLeft(std::complex<double> t, std::complex<double> dt)
 
    std::tie(Psi, LambdaR) = get_left_canonical(PsiCanonical);
    LogAmplitude = PsiCanonical.log_amplitude();
-   // The projected scale has now been embedded back into Psi via PsiCanonical.
-   ProjectedScaleLog = 0.0;
    C = Psi.end();
    --C;
 
@@ -1020,8 +1017,6 @@ iTDVP::UpdateHamiltonianRight(std::complex<double> t, std::complex<double> dt)
 
    std::tie(LambdaR, Psi) = get_right_canonical(PsiCanonical);
    LogAmplitude = PsiCanonical.log_amplitude();
-   // The projected scale has now been embedded back into Psi via PsiCanonical.
-   ProjectedScaleLog = 0.0;
    C = Psi.begin();
 
    if (Verbose > 1)
