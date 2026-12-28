@@ -29,6 +29,7 @@
 #include <iterator>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -142,6 +143,104 @@ ExtendInitialWindow(WavefunctionSectionLeft const& Window,
                                                                std::max(Verbose-1, 0));
 }
 
+// The normalized partial trace keeps terms supported on the untraced
+// sites. Unlike selecting a single MPO channel it also removes identity
+// factors hidden inside sums, e.g. (Z + I) x Z contains an on-site field.
+using TraceMatrix = LinearAlgebra::SparseMatrix<std::complex<double>>;
+using TraceVector = std::vector<std::complex<double>>;
+
+TraceMatrix
+PhysicalTrace(OperatorComponent const& Site)
+{
+   TraceMatrix Result(Site.size1(), Site.size2());
+   QuantumNumber const Scalar(Site.GetSymmetryList());
+   double const Dim = Site.LocalBasis1().total_degree();
+   for (auto Row = iterate(Site.data()); Row; ++Row)
+   {
+      if (Site.Basis1()[Row.index()] != Scalar)
+         continue;
+      for (auto Entry = iterate(Row); Entry; ++Entry)
+      {
+         if (Site.Basis2()[Entry.index2()] != Scalar)
+            continue;
+         auto const Value = trace(project(*Entry, Scalar)) / Dim;
+         if (Value != 0.0)
+            Result(Entry.index1(), Entry.index2()) = Value;
+      }
+   }
+   return Result;
+}
+
+struct TraceBoundaries
+{
+   std::vector<TraceVector> Left, Right;
+};
+
+TraceBoundaries
+TraceEnvironments(BasicTriangularMPO const& H)
+{
+   // Only the transfer through a complete cell needs to be triangular.
+   std::vector<TraceMatrix> T;
+   for (auto const& Site : H)
+      T.push_back(PhysicalTrace(Site));
+   int const N = H.size();
+   TraceMatrix Cell = T.front();
+   for (int i = 1; i < N; ++i)
+      Cell = Cell * T[i];
+
+   TraceBoundaries Out;
+   Out.Left.resize(N+1);
+   Out.Right.resize(N+1);
+   auto& L = Out.Left.front();
+   auto& R = Out.Right.back();
+   int const Last = Cell.size1()-1;
+   L.resize(Last+1);
+   R.resize(Last+1);
+   L[0] = R[Last] = 1.0;
+
+   // Solve the periodic trace equations for the intermediate channels.
+   // Sum geometric tails exactly. As in the Hamiltonian solve, choose
+   // zero constant coefficient for an identity diagonal.
+   auto SumTail = [&](int i, std::complex<double> Source)
+   {
+      auto const Gap = 1.0 - Cell(i,i);
+      return std::abs(Gap) < DefaultEigenUnityEpsilon ? 0.0 : Source / Gap;
+   };
+   for (int i = 0; i < Last; ++i)
+   {
+      if (i > 0)
+         L[i] = SumTail(i, L[i]);
+      for (auto J = iterate(Cell.vec()[i]); J; ++J)
+         if (i < J.index() && J.index() < Last)
+            L[J.index()] += L[i] * (*J);
+   }
+   for (int i = Last-1; i > 0; --i)
+   {
+      for (auto J = iterate(Cell.vec()[i]); J; ++J)
+         if (J.index() > i)
+            R[i] += (*J) * R[J.index()];
+      R[i] = SumTail(i, R[i]);
+   }
+
+   // Propagate those two boundaries to each cut of the cell. These are
+   // scalar weights, independent of the MPS bond dimension and state.
+   for (int i = 0; i < N; ++i)
+   {
+      Out.Left[i+1].resize(T[i].size2());
+      for (auto Row = iterate(T[i]); Row; ++Row)
+         for (auto J = iterate(Row); J; ++J)
+            Out.Left[i+1][J.index2()] += Out.Left[i][J.index1()] * (*J);
+   }
+   for (int i = N-1; i >= 0; --i)
+   {
+      Out.Right[i].resize(T[i].size1());
+      for (auto Row = iterate(T[i]); Row; ++Row)
+         for (auto J = iterate(Row); J; ++J)
+            Out.Right[i][J.index1()] += (*J) * Out.Right[i+1][J.index2()];
+   }
+   return Out;
+}
+
 enum class BoundarySide { Left, Right };
 
 // A bulk cell with no excitation must have zero excess energy. This fixes
@@ -152,7 +251,7 @@ enum class BoundarySide { Left, Right };
 template <typename Background>
 std::pair<std::complex<double>, std::complex<double>>
 StationaryBoundary(std::deque<StateComponent>& Blocks, Background const& Psi,
-                   BasicTriangularMPO const& H, BoundarySide Side,
+                   BasicTriangularMPO const& H, TraceBoundaries const& Traces, BoundarySide Side,
                    QuantumNumber const& WindowShift, double Tol, int Verbose)
 {
    auto const [A, LambdaR] = get_left_canonical(Psi);
@@ -201,6 +300,10 @@ StationaryBoundary(std::deque<StateComponent>& Blocks, Background const& Psi,
    // Average the difference between a prefix and a suffix of equal length.
    // Their contributions from the mean energy density cancel at each k.
    std::complex<double> Difference = 0.0;
+   // Close each prefix and suffix with a trace on its complement.
+   // The two backgrounds use the same trace reference, including
+   // any state-independent scalar terms.
+   int const Period = Traces.Left.size()-1;
    auto Prefix = A.begin();
    auto Suffix = B.end();
    int const N = H.size();
@@ -208,8 +311,14 @@ StationaryBoundary(std::deque<StateComponent>& Blocks, Background const& Psi,
    {
       auto const X = Psi.lambda(k);
       auto const Y = Psi.lambda(N-k);
-      Difference += inner_prod(MatrixOperator(X*X), E.back())
-                    - inner_prod(F.front(), MatrixOperator(Y*Y));
+      int const Cut = k % Period;
+      MatrixOperator const RhoX(X*X), RhoY(Y*Y);
+      for (int i = 0; i < E.size(); ++i)
+         if (Traces.Right[Cut][i] != 0.0)
+            Difference += Traces.Right[Cut][i] * inner_prod(RhoX, E[i]);
+      for (int i = 0; i < F.size(); ++i)
+         if (Traces.Left[Period-Cut][i] != 0.0)
+            Difference -= Traces.Left[Period-Cut][i] * inner_prod(F[i], RhoY);
 
       // Only the side used by the window needs the last transfer.
       if (Left || k+1 < N)
@@ -453,6 +562,7 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    // Set left/right Hamiltonian sizes to match the unit cell sizes.
    HamiltonianLeft = Ham();
    HamiltonianRight = Ham();
+   auto const Traces = TraceEnvironments(HamiltonianLeft);
 
    if (HamiltonianLeft.size() < PsiLeft.size())
       HamiltonianLeft = repeat(HamiltonianLeft, PsiLeft.size() / HamiltonianLeft.size());
@@ -466,7 +576,7 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    // left starts one cell before the cut at Offset + WindowLeftSites.
    std::complex<double> LeftOffset, RightOffset;
    std::tie(LeftEnergy, LeftOffset) = StationaryBoundary(HamLeftUC, PsiLeft, HamiltonianLeft,
-                                                       BoundarySide::Left, LeftQShift, GMRESTol, Verbose);
+                                                       Traces, BoundarySide::Left, LeftQShift, GMRESTol, Verbose);
    double const LeftCells = (double(Offset) + WindowLeftSites) / PsiLeft.size();
    auto const LeftShift = (LeftCells - 1.0) * LeftEnergy - LeftOffset;
    for (auto& Block : HamLeftUC)
@@ -480,7 +590,7 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    // The right table starts one cell beyond the last complete cut. Its
    // Hamiltonian component is the adjoint of the physical operator.
    std::tie(RightEnergy, RightOffset) = StationaryBoundary(HamRightUC, PsiRight, HamiltonianRight,
-                                                         BoundarySide::Right, RightQShift, GMRESTol, Verbose);
+                                                         Traces, BoundarySide::Right, RightQShift, GMRESTol, Verbose);
    double const RightCells = (double(Offset) + InitialWindow.size() - WindowRightSites) / PsiRight.size();
    auto const RightShift = std::conj((RightCells + 1.0) * RightEnergy + RightOffset);
    for (auto& Block : HamRightUC)

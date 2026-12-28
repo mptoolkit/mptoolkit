@@ -65,21 +65,57 @@ same physical reference bond. If that bond lies before site `c` in
 the current coordinates, the energy referred to it is
 `E(c) = E(0) + c (eR - eL)`.
 
-### Choosing the offsets
+### Which sites carry the energy?
 
-Compute two offsets for each periodic background separately. Joining
-its own left and right halves must give zero excess energy. This fixes
-the **sum** of its offsets to the energy `b` of terms crossing the cut.
-To fix their **difference**, give the two halves the same mean scalar
-contribution over all cuts of the cell. This symmetric convention
-accounts for variations in the on-site energies even when no terms
-cross the cut.
+An interface energy needs a convention for assigning local energies.
+Use the physical lattice sites as the tensor factors. For a site of
+dimension `q`, decompose its operator space into the identity and the
+traceless operators using the complementary projections
 
-For a cell of length `p`, take the expectation of the left Hamiltonian
-environment after adding the first `k` sites, and call this `U(k)`.
-Define `V(k)` similarly from the right using the last `k` sites.
-Both contain the same mean bulk term for `k` sites, which cancels in
-their difference. The offsets for this background are
+```text
+P(A) = I tr(A)/q
+Q(A) = A - P(A).
+```
+
+The projections on different sites commute. Applying them site by site
+gives a unique expansion by support, independent of how the Hamiltonian
+was grouped or compressed. Assign half of each nonconstant interaction
+to the first site of its support and half to the last. An on-site field
+belongs entirely to its own site. A constant cancels against the bulk
+subtraction.
+
+For example, with `Z = 2 Sz`, the term `(Z(0) + I(0)) Z(1)` contains
+both an interaction and a field on site 1. In a compressed MPO the field
+may share a channel with the interaction. Counting the field as starting
+on site 0 would give the wrong phase.
+
+One real-space definition is to sum these site energies over a long
+interval, subtracting `eL` or `eR` on the appropriate side of the
+reference bond. Average each distant endpoint independently over a
+period of its own bulk to remove the oscillating remainder. Moving the
+reference bond one site to the right leaves all site energies unchanged
+and replaces one subtraction of `eR` by `eL`. This gives the shift
+`eR - eL` even for nonuniform bulks.
+
+### Computing the offsets
+
+The implementation works directly with the MPO. For each periodic
+background, join the unshifted left and right Hamiltonian environments
+through its Schmidt matrix. Call the resulting scalar `b`. Subtracting
+offsets that sum to `b` makes this join cost zero excess energy.
+
+For a cell of length `p`, extend the left environment by the first
+`k` sites and close its open channels with the normalized physical trace
+over the remaining half-chain. Call the expectation `U(k)`. Define
+`V(k)` analogously from the right using the last `k` sites. The trace
+kills every product with a traceless factor outside the retained half,
+including products in a shared channel. Its periodic boundary vectors
+use only the MPO and are shared by both backgrounds.
+
+Taking the mean difference over all cuts implements the symmetric
+endpoint assignment. The left contraction counts an interaction when
+its last site enters and the right contraction when its first site
+enters. Equal lengths cancel the mean bulk contribution.
 
 ```text
 d = mean[U(k) - V(k)] over k = 0, ..., p-1
@@ -88,19 +124,10 @@ right_offset = (b - d) / 2
 ```
 
 Use the left offset of the left background and the right offset of the
-right background. The `-v` output gives both bond energies and the two
-offsets used. Repeating a cell leaves the offsets unchanged because each
-extra whole cell contributes equally to the prefix and suffix energies.
-
-To check the change of reference, let `u` and `v` be the energies of
-terms ending and starting at the first site of a bulk cell. Count
-on-site terms in both. Advancing the cut by one site changes `b` by
-`v - u`. Each prefix loses `u` and gains a new endpoint whose energy
-averages to the bulk density `e`. The corresponding suffix gains `v`
-and loses an average of `e`. The two offsets therefore change by
-`e - u` and `v - e`, respectively. For the same wall, the raw window
-energy changes by `vR - uL`. Subtracting the changes in the offsets
-leaves exactly `eR - eL`.
+right background. The `-v` output gives the two unshifted contractions
+as bond energies and the offsets used. Individual environment scalars
+can depend on the MPO representation. The excess energy combines both
+offsets with the window energy, cancelling that dependence.
 
 ### Examples
 
@@ -126,3 +153,11 @@ of −1. Both offsets are +½, entirely from the prefix and suffix terms.
 For unequal densities, replace the right cell in the table with `uuuu`.
 The densities are now 0 and +1. Moving the reference bond one site to
 the right changes the energy from −1 to 0.
+
+For `sum_unit(sites=2,4*Sz(0)*Sz(1)+2*Sz(1))` and the wall `du|dd`,
+the site energies are `(-½,+½)` in the left bulk and `(+½,-½)` in the
+right. Both bulk means vanish. Each half contributes +¼ after averaging
+its distant endpoint, so the excess energy is +½. Splitting the field
+into a separate `sum_unit` gives the same result. Moving the origin right
+by one site gives `ud|dd` with `sum_unit(sites=2,2*Sz(0)+4*Sz(1)*Sz(2))`
+and the same phase.

@@ -313,6 +313,66 @@ tests:
       - ibc_overlap_real: {psi1: shifted, psi2: c.t0.5, approx: 0.87758256189037, abs: 1e-12}
       - ibc_overlap_imag: {psi1: shifted, psi2: c.t0.5, approx: 0.47942553860420, abs: 1e-12}
 
+  ibc_tdvp_keeps_the_field_on_its_site_when_mpo_channels_merge:
+    use: lat_plain
+    steps:
+      - run: mp-construct -l lat_plain -o du -- -0.5:0.5
+        outputs: {du: du}
+      - run: mp-construct -l lat_plain -o ud 0.5:-0.5
+        outputs: {ud: ud}
+      - run: mp-construct -l lat_plain -o dd -- -0.5:-0.5
+        outputs: {dd: dd}
+      - run: mp-ibc-create du dd -o wall --boundary-lambda
+        outputs: {wall: wall}
+      - run: mp-ibc-create ud dd -o shifted --boundary-lambda
+        outputs: {shifted: shifted}
+      - run: >-
+          mp-ibc-tdvp -w wall -H "lat_plain:sum_unit(sites=2,4*Sz(0)*Sz(1)+2*Sz(1))"
+          -o grouped -t 0.1 -n 2 -s 2 -m 4 --fixed-window
+        outputs: {grouped: grouped.t0.2}
+      - run: >-
+          mp-ibc-tdvp -w wall -H "lat_plain:sum_unit(sites=2,4*Sz(0)*Sz(1))+sum_unit(sites=2,2*Sz(1))"
+          -o split -t 0.1 -n 2 -s 2 -m 4 --fixed-window
+        outputs: {split: split.t0.2}
+      - run: >-
+          mp-ibc-tdvp -w shifted -H "lat_plain:sum_unit(sites=2,2*Sz(0)+4*Sz(1)*Sz(2))"
+          -o moved -t 0.1 -n 2 -s 2 -m 4 --n-expand 1
+        outputs: {moved: moved.t0.2}
+    expect:
+      # Site energies alternate (-1/2,+1/2) on the left and (+1/2,-1/2)
+      # on the right. Two adjacent +1/2 sites give an excess of +1/2.
+      - ibc_overlap_real: {psi1: wall, psi2: grouped.t0.2, approx: 0.99500416527803, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: wall, psi2: grouped.t0.2, approx: -0.09983341664683, abs: 1e-12}
+      - ibc_overlap_real: {psi1: wall, psi2: split.t0.2, approx: 0.99500416527803, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: wall, psi2: split.t0.2, approx: -0.09983341664683, abs: 1e-12}
+      - ibc_overlap_real: {psi1: shifted, psi2: moved.t0.2, approx: 0.99500416527803, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: shifted, psi2: moved.t0.2, approx: -0.09983341664683, abs: 1e-12}
+
+  ibc_tdvp_traces_identity_factors_through_geometric_tails:
+    use: lat_plain
+    steps:
+      - run: mp-construct -l lat_plain -o up 0.5
+        outputs: {up: up}
+      - run: mp-construct -l lat_plain -o down -- -0.5
+        outputs: {down: down}
+      - run: mp-ibc-create up down -o wall --boundary-lambda
+        outputs: {wall: wall}
+      - run: >-
+          mp-ibc-tdvp -w wall -H "lat_plain:0.5*sum_string_inner(2*Sz(0)+I(0),0.5*I(0),2*Sz(0))"
+          -o a -t 0.1 -n 2 -s 2 -m 4 --fixed-window
+        outputs: {a: a.t0.2}
+      - run: >-
+          mp-ibc-tdvp -w wall -H "lat_plain:0.5*sum_string_inner(2*Sz(0),0.5*I(0),2*Sz(0)+I(0))"
+          -o b -t 0.1 -n 2 -s 2 -m 4 --fixed-window
+        outputs: {b: b.t0.2}
+    expect:
+      # Both operators give the same uniform field, with zero excess.
+      # At distance d, d pairs cross the wall. Sum -2*d/2^d to get -4.
+      - ibc_overlap_real: {psi1: wall, psi2: a.t0.2, approx: 0.69670670934717, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: wall, psi2: a.t0.2, approx: 0.71735609089952, abs: 1e-12}
+      - ibc_overlap_real: {psi1: wall, psi2: b.t0.2, approx: 0.69670670934717, abs: 1e-12}
+      - ibc_overlap_imag: {psi1: wall, psi2: b.t0.2, approx: 0.71735609089952, abs: 1e-12}
+
   ibc_tdvp_centres_a_wall_between_singlet_and_triplet_pairs:
     steps:
       - run: spinchain-su2 -o su2
