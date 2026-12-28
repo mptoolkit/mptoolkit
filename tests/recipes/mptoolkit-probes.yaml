@@ -27,6 +27,13 @@ recipes:
     probe: mp-info {state}
     extract: full_text
 
+  multiplets:
+    probe: mp-info --states -p {cut} {state}
+    extract:
+      line_pattern:
+        pattern: "%(int) %(int:count) %(int)"
+        capture: count
+
   check_ortho_left_abs:
     probe: mp-check-ortho --quiet {state}
     extract:

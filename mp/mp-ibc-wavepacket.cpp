@@ -274,6 +274,7 @@ int main(int argc, char** argv)
       std::string LeftBoundaryFilename;
       std::string RightBoundaryFilename;
       StatesInfo SInfo;
+      SInfo.EigenvalueCutoff = 1e-16;
 
       prog_opt::options_description desc("Allowed options", terminal::columns());
       desc.add_options()

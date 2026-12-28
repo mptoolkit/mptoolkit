@@ -3,6 +3,7 @@
 #include "mp-algorithms/expansion.h"
 #include "mp-algorithms/stateslist.h"
 #include <cmath>
+#include <forward_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -270,6 +271,9 @@ void schedule_tests()
    require(count(1e-12,1e-10,{6e-11}) == 410,"individual cutoff stops before accuracy goal");
    require(count(1e-6,1e-10,{6e-11}) == 30,"both cutoffs met");
 
+   require(count(1e-20,1e-16,{1e-18}) == 410,"unresolved accuracy goal permits growth");
+   require(count(2e-18,1e-16,{1e-18}) == 30,"tiny discarded weight meets the accuracy goal");
+
    // For an unnormalized spectrum the last state weighs exactly one quarter.
    // An accuracy goal met at the count limit still suppresses advance growth.
    std::vector<EigenInfo> Spectrum{{3.0,0,0,Q},{1.0,0,1,Q}};
@@ -284,8 +288,122 @@ void schedule_tests()
    require(Request.Count(States,Info,false) == 130,"count limit alone permits advance growth");
 }
 
+void basis_truncation_test(bool Left, double Scale)
+{
+   // The weak singular value is resolved by a direct SVD even though
+   // its weight is below machine precision. Only the last is roundoff.
+   auto P = null_basis(3);
+   VectorBasis V(P.GetSymmetryList()), W(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   W.push_back(QuantumNumber(P.GetSymmetryList()),3);
+   StateComponent C(P,Left ? W : V,Left ? V : W);
+   double const Singular[] = {1.,1e-9,1e-16};
+   for (int i = 0; i < 3; ++i)
+   {
+      LinearAlgebra::Matrix<std::complex<double>> Block(Left ? 3 : 1,Left ? 1 : 3,0.);
+      Block(Left ? i : 0,Left ? 0 : i) = Scale*Singular[i];
+      C[i](0,0) = Block;
+   }
+   auto Raw = C;
+   if (Left)
+   {
+      TruncateBasis1(C);
+      TruncateBasis1(Raw,StatesInfo());
+   }
+   else
+   {
+      TruncateBasis2(C);
+      TruncateBasis2(Raw,StatesInfo());
+   }
+   require((Left ? C.Basis1() : C.Basis2()).total_dimension() == 2,
+           "default basis truncation keeps the numerical rank");
+   require((Left ? Raw.Basis1() : Raw.Basis2()).total_dimension() == 3,
+           "explicit zero cutoffs retain all positive singular values");
+}
+
+void truncation_tests()
+{
+   for (bool Left : {false,true})
+      for (double Scale : {1e-9,1.,1e6})
+         basis_truncation_test(Left,Scale);
+
+   SymmetryList SL("S:SU(2)");
+   QuantumNumber Singlet(SL), Triplet(SL,"1");
+   TruncationInfo Info;
+   for (double Scale : {1.0, 1e-20, 1e10})
+   {
+      std::vector<EigenInfo> V{{Scale,0,0,Singlet}, {Scale*1e-18,1,0,Triplet},
+                               {Scale*1e-20,0,1,Singlet}, {0,0,2,Singlet}};
+      std::forward_list<EigenInfo> F(V.begin(),V.end());
+      for (bool Relative : {false,true})
+      {
+         auto check = [&](int Min, int Max, double Tail, double Threshold, int Rank, double Loss)
+         {
+            StatesInfo States(Max);
+            States.MinStates = Min;
+            States.TruncateRelative = Relative;
+            States.TruncationCutoff = Tail * (Relative ? 1 : Scale);
+            States.EigenvalueCutoff = Threshold * (Relative ? 1 : Scale);
+            auto select = [&](auto const& Spectrum)
+            {
+               auto Cut = TruncateFixTruncationError(Spectrum.begin(),Spectrum.end(),States,Info);
+               require(std::distance(Spectrum.begin(),Cut) == Rank && Info.KeptStates() == Rank,
+                       "wrong truncation rank");
+               require(std::abs(Info.TruncationError()-Loss) <= 1e-13*Loss,
+                       "wrong normalized discarded weight");
+               require(std::abs(Info.DiscardedWeight()-Scale*Loss) <= 1e-13*Scale*Loss,
+                       "wrong absolute discarded weight");
+            };
+            select(V);
+            select(F);
+         };
+         check(1,4,0,1e-24,3,0);
+         check(1,4,0,2e-18,2,1e-20); // the triplet weighs three times its eigenvalue
+         check(1,4,2e-18,0,2,1e-20);
+         check(1,4,4e-18,0,1,3.01e-18);
+         check(1,4,1e-22,0,3,0);
+         check(1,1,0,0,1,3.01e-18);
+         check(2,4,4e-18,0,2,1e-20);
+         check(1,4,-1,-1,4,0);
+         check(1,4,0,-1,3,0);
+      }
+   }
+
+   // Density matrix roundoff must not mask a positive discarded weight.
+   std::vector<EigenInfo> Noisy{{1,0,0,Singlet},{1e-18,0,1,Singlet},{-1e-17,0,2,Singlet}};
+   TruncateFixTruncationError(Noisy.begin(),Noisy.end(),StatesInfo(1),Info);
+   require(Info.TruncationError() == 1e-18,"negative eigenvalue cancelled the loss");
+
+   // A zero spectrum has no relative scale. Only two disabled cutoffs
+   // explicitly request its null states beyond the minimum.
+   StatesInfo States(2);
+   States.TruncateRelative = true;
+   States.MinStates = 0;
+   States.EigenvalueCutoff = -1;
+   std::vector<EigenInfo> Null{{0,0,0,Singlet},{0,0,1,Singlet}};
+   TruncateFixTruncationError(Null.begin(),Null.end(),States,Info);
+   require(Info.KeptStates() == 0 && Info.TruncationError() == 0,"zero weight budget");
+   States.TruncationCutoff = -1;
+   TruncateFixTruncationError(Null.begin(),Null.end(),States,Info);
+   require(Info.KeptStates() == 2 && Info.TruncationError() == 0,"explicit zero retention");
+
+   // Restoring the triplet must leave the much smaller singlet loss visible.
+   VectorBasis Basis(SL);
+   Basis.push_back(Singlet,2);
+   Basis.push_back(Triplet,1);
+   std::list<EigenInfo> Spectrum{{1,0,0,Singlet},{1e-18,1,0,Triplet},{1e-40,0,1,Singlet}};
+   auto Kept = TruncateFixEigenDimensions({{Singlet,1}},Basis,0,Spectrum.begin(),Spectrum.end(),Info);
+   require(Info.TruncationError() == 3*1e-18,"sector truncation lost the triplet weight");
+   Spectrum.pop_front();
+   KeepListType Required{Triplet};
+   UpdateKeepList(Required,{Singlet},Basis,Kept,Spectrum,Info);
+   require(Info.KeptStates() == 2 && Info.TruncationError() == 1e-40,
+           "forced retention lost the remaining tail");
+}
+
 void growth_tests()
 {
+   truncation_tests();
    schedule_tests();
    mixing_channel_test();
    for (bool Left : {false,true})

@@ -10,12 +10,6 @@ recipes:
   reflected_with_lattice:
     probe: mp-overlap --reflect --lattice {lattice} --quiet --real {psi1} {psi2}
     extract: last_float
-  multiplets:
-    probe: mp-info --states -p {cut} {state}
-    extract:
-      line_pattern:
-        pattern: "%(int) %(int:count) %(int)"
-        capture: count
   distance:
     probe: mp-trace-distance {psi1} {psi2}
     extract: last_float

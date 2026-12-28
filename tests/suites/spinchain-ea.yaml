@@ -113,6 +113,23 @@ tests:
           approx: 2.0
           abs: 1e-12
 
+  ibc_wavepacket_filters_small_density_matrix_weights_by_default:
+    use: ea_sm_k0
+    # This narrow packet has a positive weight below 1e-16 on the first bond.
+    steps:
+      - run: mp-ibc-wavepacket -w ea --sma 0 -s 1.1 -o wp
+        outputs: {packet: wp}
+      - run: mp-ibc-wavepacket-2d -w ea --sma 0 -s 1.1 -o wp2
+        outputs: {packet2: wp2}
+      - run: mp-ibc-wavepacket -w ea --sma 0 -s 1.1 -d 0 -o raw
+        outputs: {unfiltered: raw}
+    expect:
+      - multiplets: {state: wp, cut: 1, equals: 1}
+      - multiplets: {state: wp, cut: 2, equals: 2}
+      - multiplets: {state: wp2, cut: 1, equals: 1}
+      - multiplets: {state: wp2, cut: 2, equals: 2}
+      - multiplets: {state: raw, cut: 1, equals: 2}
+
   ibc_wavepacket_sma_builds_a_normalized_ibc_state:
     use: ibc_wavepacket_sm_sma
     expect:

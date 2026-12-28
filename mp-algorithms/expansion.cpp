@@ -347,8 +347,8 @@ TruncateMixBasis1(StateComponent& C, StateComponent const& LeftHam, OperatorComp
 int
 PostExpansionRequest::Count(StatesInfo const& States, TruncationInfo const& Info, bool FullBasis) const
 {
-   if (States.TruncationCutoff > 0 && Info.LargestDiscardedEigenvalue() > 0
-       && Info.KeptWeight() >= Info.TotalWeight() * (1.0 - States.TruncationCutoff))
+   if (States.TruncationCutoff > 0 && Info.DiscardedWeight() > 0
+       && Info.DiscardedWeight() <= Info.TotalWeight() * States.TruncationCutoff)
       return ExtraStates;
 
    int Extra = ExtraStates + Increment;

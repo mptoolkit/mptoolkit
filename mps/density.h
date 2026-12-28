@@ -98,12 +98,10 @@ TruncateFixEigenDimensions(EigenDimensionsType const& EDim_, VectorBasis const& 
 {
    std::list<EigenInfo> Result;
    EigenDimensionsType EDim = EDim_;  // make a copy, so we can modify it locally
+   Info = TruncationInfo();
    Info.TotalWeight_ = DensitySigma(first, last);
    Info.TotalStates_ = std::distance(first, last);
    Info.TotalEntropy_ = DensityEntropy(first, last, Info.TotalWeight_);
-   Info.KeptStates_ = 0;
-   Info.KeptWeight_ = 0;
-   Info.KeptEntropy_ = 0;
    while (first != last)
    {
       if (--EDim[B[first->Subspace]] >= 0 || MinStates > 0)
@@ -114,6 +112,8 @@ TruncateFixEigenDimensions(EigenDimensionsType const& EDim_, VectorBasis const& 
          Info.KeptEntropy_ += first->Entropy(Info.TotalWeight_);
          --MinStates;
       }
+      else
+         Info.DiscardedWeight_ += std::max(first->Weight(), 0.0);
       ++first;
    }
    return Result;
