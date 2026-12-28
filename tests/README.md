@@ -157,7 +157,7 @@ Common stress-test patterns:
 /path/to/mptoolkit-source/scripts/mptk-stress-test \
   --bin-dir /path/to/mptoolkit-build \
   --suite spinchain-tebd \
-  --test itdvp_projected_amplitude_tracks_time_dependent_imaginary_time_identity \
+  --test itdvp_time_dependent_imaginary_time_tracks_projected_amplitude \
   --iterations 200 \
   --fail-fast
 ```

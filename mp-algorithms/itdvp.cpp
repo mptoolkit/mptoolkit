@@ -52,8 +52,9 @@ iTDVP::iTDVP(InfiniteWavefunctionLeft const& Psi_, Hamiltonian const& Ham_, iTDV
 {
    // Initialize Psi and Ham.
    Time = InitialTime;
-   std::complex<double> dt = Comp.Beta.back()*Timestep;
-   HamMPO = Ham(Time-dt, dt);
+   // These environments are used by the first left sweep, also on restart.
+   std::complex<double> const dt = Comp.Alpha.front()*Timestep;
+   HamMPO = Ham(Time, dt);
 
    // Make sure that Psi and HamMPO have the same unit cell.
    PsiCanonical = Psi_;
@@ -72,7 +73,7 @@ iTDVP::iTDVP(InfiniteWavefunctionLeft const& Psi_, Hamiltonian const& Ham_, iTDV
    // Remember the common length for subsequent time-dependent evaluations.
    Ham.set_size(UnitCellSize);
    if (HamMPO.size() != UnitCellSize)
-      HamMPO = Ham(Time-dt, dt);
+      HamMPO = Ham(Time, dt);
 
    QShift = PsiCanonical.qshift();
    LogAmplitude = PsiCanonical.log_amplitude();
@@ -460,8 +461,8 @@ iTDVP::Evolve(bool Expand)
 
    while (Alpha != Comp.Alpha.cend())
    {
-      // We do not need to/cannot update the Hamiltonian on the first timestep.
-      if (TStep > 1)
+      // Only the first left sweep can reuse the constructor's environments.
+      if (TStep > 1 || Alpha != Comp.Alpha.cbegin())
          this->UpdateHamiltonianLeft(Time, (*Alpha)*Timestep);
 
       if (Expand)
