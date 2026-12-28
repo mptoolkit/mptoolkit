@@ -370,7 +370,9 @@ ScaleMixingTerm(MatrixOperator& X, double SampleNorm, double Weight, TruncationI
    double const Norm = norm_frob(X);
    if (!(Norm > 64 * std::numeric_limits<double>::epsilon() * SampleNorm))
       return false;
-   if (Weight <= 0)
+   // A discarded tail at the numerical rank threshold would scale X
+   // down to SVD roundoff. Treat it like an empty tail at any scale of C.
+   if (Weight <= StatesInfo::NumericalRank().EigenvalueCutoff * Info.TotalWeight())
       Weight = Info.SmallestKeptEigenvalue();
    if (!(Weight > 0))
       return false;

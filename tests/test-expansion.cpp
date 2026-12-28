@@ -131,11 +131,12 @@ void projected_residual_test(bool Left, PostExpansionAlgorithm Algo)
    require(std::abs(norm_frob(C[1])-1.) < 1e-12,Name+" keeps the leading residual direction");
 }
 
-void mixing_scale_test(bool Left, double Scale, double Ratio = 2.)
+void mixing_scale_test(bool Left, double Scale, double Ratio, double Expected)
 {
    // C has Schmidt values Ratio*s and s. Keeping one state leaves weight
    // s^2 for the mixer, directed along |1> + |2>. In the complement
-   // the mixed density is s^2 times [[1.5,0.5],[0.5,0.5]].
+   // the mixed density is s^2 times [[1.5,0.5],[0.5,0.5]] for a resolved
+   // tail. For a numerical zero the mixer alone sets the new direction.
    auto P = null_basis(3), B = null_basis(3);
    VectorBasis V(P.GetSymmetryList()), W(P.GetSymmetryList());
    V.push_back(QuantumNumber(P.GetSymmetryList()),1);
@@ -160,9 +161,8 @@ void mixing_scale_test(bool Left, double Scale, double Ratio = 2.)
    else
       TruncateExpandBasis2(C,E,H,F,PostExpansionAlgorithm::Mixing,StatesInfo(1),{1,0},Info,{});
    require(Info.KeptStates() == 1 && Info.ExtraStates() == 1,"scaled mixing state count");
-   double const CosPiOver8 = std::sqrt(0.5 + std::sqrt(2.)/4.);
-   require(std::abs(norm_frob(C[1])-CosPiOver8) < 1e-11,
-           "mixing uses the absolute discarded weight at every scale");
+   require(std::abs(norm_frob(C[1])-Expected) < 1e-11,
+           "mixing selects the expected direction for Schmidt ratio " + std::to_string(Ratio));
 }
 
 void mixing_channel_test()
@@ -292,10 +292,15 @@ void growth_tests()
    {
       projected_residual_test(Left,PostExpansionAlgorithm::RSVD);
       projected_residual_test(Left,PostExpansionAlgorithm::Mixing);
+      double const CosPiOver8 = std::sqrt(0.5 + std::sqrt(2.)/4.);
       for (double Scale : {1., 1e-4, 1e-10})
-         mixing_scale_test(Left,Scale);
+         mixing_scale_test(Left,Scale,2.,CosPiOver8);
       // This discarded weight is lost in TotalWeight - KeptWeight.
-      mixing_scale_test(Left,1e-9,1e9);
+      mixing_scale_test(Left,1e-9,1e9,CosPiOver8);
+      // A nonzero singular value at roundoff must behave like an exact
+      // zero. The added vector is then (|1> + |2>)/sqrt(2) at either scale.
+      for (double Scale : {1., 1e6})
+         mixing_scale_test(Left,Scale*1e-16,1e16,std::sqrt(0.5));
       zero_mixing_test(Left,false);
       zero_mixing_test(Left,true);
       for (auto Algo : {PostExpansionAlgorithm::RSVD,PostExpansionAlgorithm::RangeFinding,PostExpansionAlgorithm::Mixing})
