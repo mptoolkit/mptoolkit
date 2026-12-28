@@ -41,20 +41,40 @@ These values hold with the dimer inside a cell or across the cell boundary.
 ## Infinite boundary conditions
 
 `mp-ibc-tdvp` evolves a finite window between stationary backgrounds.
-Its energy and phase are measured relative to the bulk energies on the
-two sides of the cut before site 0. This fixes the energy origin even if
-the two backgrounds have different energy densities.
+The energy origin depends on the **unit-cell cut** as well as the bulk
+energy densities. The code subtracts the energy of terms crossing the
+cut in a periodic continuation of the **left** background. Denote that
+bond energy by `bL`. It is printed as `Bond energy` with `-v`.
 
-Write `eL` and `eR` for the bulk energies **per site**. For a window
-covering sites `[x, y)`, the left and right environments contribute the
-reference terms `x eL` and `-y eR`. For identical densities this removes
-the energy of exactly `y - x` bulk sites. Moving an environment outward
-by a whole cell subtracts the corresponding bulk energy per cell. Adding
-stationary sites to the window then leaves the excitation phase unchanged.
-Terms supplied via `--window-operator` still contribute to the phase.
+Let `eL` and `eR` be the bulk energies **per site**. If the two edges
+of the window `[x, y)` fall on unit-cell boundaries in their respective
+backgrounds, the constant offsets in the environments add up to
 
-For example, flipping one spin in a Néel state with Hamiltonian
-`4*sum_unit(Sz(0)*Sz(1))` changes two bond energies from −1 to +1.
-The overlap with the initial excitation is `exp(-4i t)`, independent of
-window growth or a restart. Compare spectra from older runs with care,
-since a background phase can shift their frequency origin.
+```text
+x eL - y eR - bL
+```
+
+Positions are measured from the cut before site 0. For a partial cell,
+the code contracts the remaining sites explicitly. Moving an environment
+outward by a whole cell subtracts that cell's bulk energy. This keeps the phase
+reference fixed as the window grows or a saved state is resumed. Terms
+supplied via `--window-operator` still contribute to the phase.
+
+For `4*sum_unit(Sz(0)*Sz(1))`, flipping one spin in a Néel background
+changes two bond energies from −1 to +1. The overlap with the initial
+excitation is `exp(-4i t)`.
+
+For a domain wall, **changing the origin** can shift the phase even
+when the two bulk densities agree. For the same Hamiltonian, consider
+two ways of cutting the same chain one site apart. Each string below
+gives one repeating cell on each side, with `u` for up and `d` for down.
+
+| Left cell | Right cell | Actual bond energy at the cut | `bL` | Reported energy |
+| --- | --- | ---: | ---: | ---: |
+| `uudd` | `uddu` | −1 | −1 | 0 |
+| `uddu` | `dduu` | −1 | +1 | −2 |
+
+Both bulk densities vanish. At `t = 0.5` the overlaps with the respective
+initial states are `1` and `exp(i)`. Use the same cut when comparing
+spectra. An energy offset shifts the frequency origin, which can also
+matter when comparing against older runs.
