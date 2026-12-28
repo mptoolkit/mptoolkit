@@ -75,6 +75,15 @@ VectorType LanczosExponential(VectorType const& x,
    Iterations = i-1;
    ErrTol = Err;
 
+   // A one-dimensional Krylov space still evolves by exp(Theta * Alpha[0]).
+   // Keep its magnitude in log form, including for large imaginary-time steps.
+   if (Iterations == 0)
+   {
+      auto const Scale = Theta * Alpha[0];
+      LogAmplitude += Scale.real();
+      return v[0] * std::polar(1.0, Scale.imag());
+   }
+
    // Calculate the time-evolved vector.
    VectorType Out = v[0] * C[0];
    for (int j = 1; j <= Iterations; ++j)

@@ -124,6 +124,8 @@ class IBC_TDVP : public TDVP
       BasicTriangularMPO HamiltonianRight;
       std::deque<StateComponent> HamLeftUC;
       std::deque<StateComponent> HamRightUC;
+      // Energy per unit cell of each stationary background.
+      std::complex<double> LeftEnergy, RightEnergy;
       int WindowLeftSites;
       int WindowRightSites;
       int Offset;

@@ -363,8 +363,7 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
 
    // Construct left Hamiltonian environment.
    StateComponent BlockHamL = Initial_E(HamiltonianLeft, PsiLeft.Basis1());
-   std::complex<double> LeftEnergy = SolveHamiltonianMPO_Left(BlockHamL, PsiLeft, HamiltonianLeft,
-                                                              GMRESTol, Verbose-1);
+   LeftEnergy = SolveHamiltonianMPO_Left(BlockHamL, PsiLeft, HamiltonianLeft, GMRESTol, Verbose-1);
 
    if (Verbose > 0)
       std::cout << "Left energy = " << LeftEnergy << '\n';
@@ -393,6 +392,13 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    // After calculating the bond energy, we apply the left qshift to the E matrix.
    BlockHamL = delta_shift(BlockHamL, LeftQShift);
 
+   // Measure the window energy relative to the two stationary backgrounds
+   // joined at site 0. At cut x, the left environment must include x times
+   // the left energy density. This table starts one cell before the cut at
+   // Offset + WindowLeftSites and contracts that cell from left to right.
+   double const LeftCells = (double(Offset) + WindowLeftSites) / PsiLeft.size();
+   BlockHamL.back() += (LeftCells - 1.0) * LeftEnergy * BlockHamL.front();
+
    // Calculate the left Hamiltonian environments for each position in the unit cell.
    HamLeftUC.push_back(BlockHamL);
 
@@ -408,12 +414,16 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
 
    // Construct right Hamiltonian environment.
    StateComponent BlockHamR = Initial_F(HamiltonianRight, PsiRight.Basis2());
-   std::complex<double> RightEnergy = SolveHamiltonianMPO_Right(BlockHamR, PsiRight, HamiltonianRight,
-                                                                GMRESTol, Verbose-1);
+   RightEnergy = SolveHamiltonianMPO_Right(BlockHamR, PsiRight, HamiltonianRight, GMRESTol, Verbose-1);
    if (Verbose > 0)
       std::cout << "Right energy = " << RightEnergy << '\n';
 
    BlockHamR = delta_shift(BlockHamR, RightQShift);
+
+   // The right environment at cut x carries minus x times the right energy
+   // density. Start one cell beyond the last complete cut of the window.
+   double const RightCells = (double(Offset) + InitialWindow.size() - WindowRightSites) / PsiRight.size();
+   BlockHamR.front() -= (RightCells + 1.0) * RightEnergy * BlockHamR.back();
 
    // Calculate the right Hamiltonian environments for each position in the unit cell.
    HamRightUC.push_front(BlockHamR);
@@ -434,21 +444,13 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    for (int i = 0; i < WindowLeftSites; ++i)
       --CLeft, --HamLeft;
 
-   // Note that we could just use *HamLeft if WindowLeftSites == 0, but this
-   // would add a contribution to the energy from the boundary unit cell.
-   if (WindowLeftSites == 0)
-      HamL.push_back(delta_shift(BlockHamL, adjoint(PsiLeft.qshift())));
-   else
-      HamL.push_back(*HamLeft);
+   HamL.push_back(*HamLeft);
 
    HamRight = HamRightUC.cbegin();
    for (int i = 0; i < WindowRightSites; ++i)
       ++CRight, ++HamRight;
 
-   if (WindowRightSites == 0)
-      HamR.push_front(delta_shift(BlockHamR, PsiRight.qshift()));
-   else
-      HamR.push_front(*HamRight);
+   HamR.push_front(*HamRight);
 
    ++HamRight;
 
@@ -645,11 +647,14 @@ IBC_TDVP::ExpandWindowLeft()
 
    if (CLeft == PsiLeft.begin())
    {
-      // Shift the quantum number of the boundary unit cell.
+      // Moving the table out by a cell must also remove that cell's energy.
       LeftQShift = delta_shift(LeftQShift, PsiLeft.qshift());
 
       for (StateComponent& I : HamLeftUC)
+      {
          I = delta_shift(I, PsiLeft.qshift());
+         I.back() -= LeftEnergy * I.front();
+      }
 
       HLeft = HamiltonianLeft.end();
       CLeft = PsiLeft.end();
@@ -686,11 +691,14 @@ IBC_TDVP::ExpandWindowRight()
    ++HRight, ++CRight, ++HamRight;
    if (CRight == PsiRight.end())
    {
-      // Shift the quantum number of the boundary unit cell.
+      // Moving the table out by a cell must also remove that cell's energy.
       RightQShift = delta_shift(RightQShift, adjoint(PsiRight.qshift()));
 
       for (StateComponent& I : HamRightUC)
+      {
          I = delta_shift(I, adjoint(PsiRight.qshift()));
+         I.front() -= RightEnergy * I.back();
+      }
 
       HRight = HamiltonianRight.begin();
       CRight = PsiRight.begin();

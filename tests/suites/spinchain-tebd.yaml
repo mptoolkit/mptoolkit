@@ -1023,6 +1023,45 @@ tests:
           approx: 1.0
           abs: 1e-12
 
+  itdvp_counts_the_dimer_phase_once:
+    use: infinite_neel2
+    steps:
+      - run: >-
+          mp-itdvp -w psi -H "lat:sum_unit(sites=2,Sz(0)*Sz(1)+0.5*(Sp(0)*Sm(1)+Sm(0)*Sp(1)))"
+          -o out -t 0.05 -n 5 -s 5 -m 4 --pre fullsvd --post none
+        outputs: {evolved: out.t0.25}
+    expect:
+      # Equal singlet and triplet weights give exp(i*t/4) cos(t/2).
+      - ioverlap_real: {psi1: psi, psi2: out.t0.25, approx: 0.99026041190068, abs: 1e-12}
+      - ioverlap_imag: {psi1: psi, psi2: out.t0.25, approx: 0.06197198945994, abs: 1e-12}
+
+  itdvp_dimer_log_amplitude_is_independent_of_the_cell_cut:
+    use: infinite_neel2
+    steps:
+      - run: >-
+          mp-itdvp -w psi -H "lat:sum_unit(sites=2,Sz(0)*Sz(1)+0.5*(Sp(0)*Sm(1)+Sm(0)*Sp(1)))"
+          -o inside -t 0-0.05i -n 5 -s 5 -m 4 --pre fullsvd --post none
+        outputs: {inside: inside.b0.25}
+      - run: >-
+          mp-itdvp -w psi -H "lat:sum_unit(sites=2,Sz(1)*Sz(2)+0.5*(Sp(1)*Sm(2)+Sm(1)*Sp(2)))"
+          -o across -t 0-0.05i -n 5 -s 5 -m 4 --pre fullsvd --post none
+        outputs: {across: across.b0.25}
+    expect:
+      # For either position of the dimer, log(norm) = beta/4 + log(cosh(beta))/2.
+      - info_log_amplitude: {state: inside.b0.25, approx: 0.07796490181008, abs: 1e-12}
+      - info_log_amplitude: {state: across.b0.25, approx: 0.07796490181008, abs: 1e-12}
+
+  itdvp_one_sweep_removes_the_boundary_energy_offset:
+    use: infinite_neel2
+    steps:
+      - run: >-
+          mp-itdvp -w psi -H "lat:sum_unit(Sz(0)*Sz(1))" -o out -t 0-0.05i -n 5 -s 5
+          -m 4 --pre fullsvd --post none --evolution-sweeps 1
+        outputs: {evolved: out.b0.25}
+    expect:
+      # One of the two bonds with energy -1/4 crosses the cell boundary.
+      - info_log_amplitude: {state: out.b0.25, approx: 0.125, abs: 1e-12}
+
   itdvp_extends_the_input_to_a_longer_hamiltonian_cell:
     use: infinite_neel2
     steps:
