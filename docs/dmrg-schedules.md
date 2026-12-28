@@ -111,9 +111,12 @@ even when adding its weight to the leading weight rounds back to one.
 If the cap forces it out, it still contributes to the reported loss.
 
 With `-r 0 -d 0` even positive roundoff weights can fill the bond.
-Use a positive individual cutoff to filter them. A density matrix
-diagonalization can lose small eigenvalues before selection, so its
-useful precision can differ from that of a direct SVD.
+`mp-dmrg-3s` defaults to `-r 0 -d 1e-30` to filter these weights
+after the direct SVD. The IBC wavepacket tools diagonalize a density
+matrix, where small eigenvalues can lose precision before selection.
+Both `mp-ibc-wavepacket` and `mp-ibc-wavepacket-2d` therefore default
+to `-r 0 -d 1e-16`. Pass `-d 0` to keep all positive weights that
+the decomposition resolves, subject to the other limits.
 
 ### When should a small bond grow?
 

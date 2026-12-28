@@ -760,14 +760,14 @@ MatrixOperator
 OrthogonalizeBasis2_QR(StateComponent& A);
 
 // Similar to OrthogonalizeBasis1, but truncates the singular value matrix D according to the given StatesInfo.
-// The default-constructed StatesInfo removes zero singular values.
+// By default, drop singular values at roundoff relative to the tensor norm.
 std::pair<MatrixOperator, RealDiagonalOperator>
-TruncateBasis1(StateComponent& A, StatesInfo const& States = StatesInfo());
+TruncateBasis1(StateComponent& A, StatesInfo const& States = StatesInfo::NumericalRank());
 
 // Similar to OrthogonalizeBasis2, but truncates the singular value matrix D according to the given StatesInfo.
-// The default-constructed StatesInfo removes zero singular values.
+// By default, drop singular values at roundoff relative to the tensor norm.
 std::pair<RealDiagonalOperator, MatrixOperator>
-TruncateBasis2(StateComponent& A, StatesInfo const& States = StatesInfo());
+TruncateBasis2(StateComponent& A, StatesInfo const& States = StatesInfo::NumericalRank());
 
 // Helper function to combine the output matrices from an Orthogonalize or Truncate call
 inline

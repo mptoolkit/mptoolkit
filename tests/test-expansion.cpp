@@ -248,8 +248,45 @@ void schedule_tests()
    require(Request.Count(States,Info,false) == 130,"count limit alone permits advance growth");
 }
 
+void basis_truncation_test(bool Left, double Scale)
+{
+   // The weak singular value is resolved by a direct SVD even though
+   // its weight is below machine precision. Only the last is roundoff.
+   auto P = null_basis(3);
+   VectorBasis V(P.GetSymmetryList()), W(P.GetSymmetryList());
+   V.push_back(QuantumNumber(P.GetSymmetryList()),1);
+   W.push_back(QuantumNumber(P.GetSymmetryList()),3);
+   StateComponent C(P,Left ? W : V,Left ? V : W);
+   double const Singular[] = {1.,1e-9,1e-16};
+   for (int i = 0; i < 3; ++i)
+   {
+      LinearAlgebra::Matrix<std::complex<double>> Block(Left ? 3 : 1,Left ? 1 : 3,0.);
+      Block(Left ? i : 0,Left ? 0 : i) = Scale*Singular[i];
+      C[i](0,0) = Block;
+   }
+   auto Raw = C;
+   if (Left)
+   {
+      TruncateBasis1(C);
+      TruncateBasis1(Raw,StatesInfo());
+   }
+   else
+   {
+      TruncateBasis2(C);
+      TruncateBasis2(Raw,StatesInfo());
+   }
+   require((Left ? C.Basis1() : C.Basis2()).total_dimension() == 2,
+           "default basis truncation keeps the numerical rank");
+   require((Left ? Raw.Basis1() : Raw.Basis2()).total_dimension() == 3,
+           "explicit zero cutoffs retain all positive singular values");
+}
+
 void truncation_tests()
 {
+   for (bool Left : {false,true})
+      for (double Scale : {1e-9,1.,1e6})
+         basis_truncation_test(Left,Scale);
+
    SymmetryList SL("S:SU(2)");
    QuantumNumber Singlet(SL), Triplet(SL,"1");
    TruncationInfo Info;

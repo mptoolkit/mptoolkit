@@ -337,6 +337,17 @@ fixtures:
           abs: 1e-8
 
 tests:
+  dmrg_3s_drops_roundoff_on_the_aklt_chain:
+    steps:
+      - run: spinchain-u1 -S 1 -o lat
+        outputs: {lattice: lat}
+      - run: mp-construct -l lat --finite -o psi 1:-1:1:-1:1:-1:1:-1:1:-1:1:-1
+        outputs: {state: psi}
+      - run: mp-dmrg-3s -w psi -H lat:H_AKLT -m 16x8,16x6z
+    expect:
+      - attr_float: {state: psi, attribute: LastEnergy, approx: -7.333333333333333, abs: 1e-11}
+      - multiplets: {state: psi, cut: 6, equals: 2}
+
   dmrg_3s_legacy_sweeps_path_converges_and_formats_real_energy_cleanly:
     use: rand8_dmrg_3s_s4
     expect:

@@ -171,7 +171,7 @@ int main(int argc, char** argv)
       bool TwoSite = false;
       int NumSweeps = 1;
       double TruncCutoff = 0;
-      double EigenCutoff = -1;
+      double EigenCutoff = 1e-30;
       int SubspaceSize = 30;
       bool UsePreconditioning = false;
       bool UseDGKS = false;
