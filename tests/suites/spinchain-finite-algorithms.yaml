@@ -3,6 +3,16 @@ version: 0
 imports:
   - ../recipes/mptoolkit-probes.yaml
 
+recipes:
+  # Saving can remove roundoff states even if 3S kept them in every sweep.
+  # Read the actual cutoff from the solve before checking the saved MPS.
+  aklt_3s_cutoff:
+    probe: mp-dmrg-3s -w psi -H lat:H_AKLT -m 16x8,16x6z
+    extract:
+      line_pattern:
+        pattern: "MinStates: %(int) MaxStates: %(int) TruncationCutoff: %(float) EigenvalueCutoff: %(float:cutoff)"
+        capture: cutoff
+
 fixtures:
   lat:
     run: spinchain-u1 -o lat
@@ -343,8 +353,8 @@ tests:
         outputs: {lattice: lat}
       - run: mp-construct -l lat --finite -o psi 1:-1:1:-1:1:-1:1:-1:1:-1:1:-1
         outputs: {state: psi}
-      - run: mp-dmrg-3s -w psi -H lat:H_AKLT -m 16x8,16x6z
     expect:
+      - aklt_3s_cutoff: {equals: 1.0e-30}
       - attr_float: {state: psi, attribute: LastEnergy, approx: -7.333333333333333, abs: 1e-11}
       - multiplets: {state: psi, cut: 6, equals: 2}
 
