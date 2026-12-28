@@ -27,6 +27,8 @@
 #include "linearalgebra/eigen.h"
 #include "parser/parser.h"
 #include <iterator>
+#include <tuple>
+#include <utility>
 
 namespace
 {
@@ -138,6 +140,105 @@ ExtendInitialWindow(WavefunctionSectionLeft const& Window,
    return WavefunctionSectionLeft::ConstructFromLeftOrthogonal(std::move(PsiWindowLinear),
                                                                Identity,
                                                                std::max(Verbose-1, 0));
+}
+
+enum class BoundarySide { Left, Right };
+
+// A bulk cell with no excitation must have zero excess energy. This fixes
+// the sum of the offsets on its two semi-infinite environments to be the
+// energy crossing the cut. Fix their difference by requiring that the
+// corrected left and right scalar contributions have the same mean over
+// cuts of the cell. This also accounts for nonuniform on-site energies.
+template <typename Background>
+std::pair<std::complex<double>, std::complex<double>>
+StationaryBoundary(std::deque<StateComponent>& Blocks, Background const& Psi,
+                   BasicTriangularMPO const& H, BoundarySide Side,
+                   QuantumNumber const& WindowShift, double Tol, int Verbose)
+{
+   auto const [A, LambdaR] = get_left_canonical(Psi);
+   auto const [LambdaL, B] = get_right_canonical(Psi);
+   auto const QShift = Psi.qshift();
+   auto E = Initial_E(H, Psi.Basis1());
+   auto F = Initial_F(H, Psi.Basis2());
+   MatrixOperator const RhoL = delta_shift(LambdaR*LambdaR, QShift);
+   MatrixOperator const RhoR = delta_shift(LambdaL*LambdaL, adjoint(QShift));
+   bool const Left = Side == BoundarySide::Left;
+   std::complex<double> Energy;
+
+   // Only the environment facing the window needs a full Hamiltonian
+   // matrix. In the opposite one the scalar cancels in the offset.
+   // The part orthogonal to the density has zero expectation at every
+   // cut because each subsequent transfer preserves that expectation.
+   // Keep the channels crossing the cut and skip the final GMRES solve.
+   std::vector<MatrixPolyType> Other;
+   if (Left)
+   {
+      Energy = SolveHamiltonianMPO_Left(E, A, QShift, H, RhoL, Tol, Verbose-1);
+      SolveSimpleMPO_Right(Other, B, QShift, H, F.back(), RhoR, 1.0, false, 0, Tol,
+                           DefaultEigenUnityEpsilon, Verbose-1);
+   }
+   else
+   {
+      Energy = SolveHamiltonianMPO_Right(F, B, QShift, H, RhoR, Tol, Verbose-1);
+      SolveSimpleMPO_Left(Other, A, QShift, H, E.front(), RhoL, 1.0, false, 0, Tol,
+                          DefaultEigenUnityEpsilon, Verbose-1);
+   }
+   auto& Opposite = Left ? F : E;
+   for (int i = 1; i < Opposite.size()-1; ++i)
+      Opposite[i] = Other[i].coefficient(0);
+
+   auto const D = Psi.lambda_l();
+   // F represents the adjoint. Take its conjugate in scalar contractions
+   // and conjugate the reference when putting it back into F.
+   auto const BondEnergy = inner_prod(delta_shift(F, QShift), prod(D, prod(E, D)));
+
+   // Save the contractions needed by the window as we visit the cuts.
+   if (Left)
+      Blocks.push_back(delta_shift(E, WindowShift));
+   else
+      Blocks.push_front(delta_shift(F, WindowShift));
+
+   // Average the difference between a prefix and a suffix of equal length.
+   // Their contributions from the mean energy density cancel at each k.
+   std::complex<double> Difference = 0.0;
+   auto Prefix = A.begin();
+   auto Suffix = B.end();
+   int const N = H.size();
+   for (int k = 0; k < N; ++k)
+   {
+      auto const X = Psi.lambda(k);
+      auto const Y = Psi.lambda(N-k);
+      Difference += inner_prod(MatrixOperator(X*X), E.back())
+                    - inner_prod(F.front(), MatrixOperator(Y*Y));
+
+      // Only the side used by the window needs the last transfer.
+      if (Left || k+1 < N)
+      {
+         E = contract_from_left(H[k], herm(*Prefix), E, *Prefix);
+         ++Prefix;
+         if (Left)
+            Blocks.push_back(delta_shift(E, WindowShift));
+      }
+      if (!Left || k+1 < N)
+      {
+         --Suffix;
+         F = contract_from_right(herm(H[N-1-k]), *Suffix, F, herm(*Suffix));
+         if (!Left)
+            Blocks.push_front(delta_shift(F, WindowShift));
+      }
+   }
+   Difference /= double(N);
+
+   auto const Offset = 0.5 * (Left ? BondEnergy + Difference : BondEnergy - Difference);
+
+   if (Verbose > 0)
+   {
+      auto const Name = Left ? "Left" : "Right";
+      std::cout << Name << " energy = " << Energy << '\n'
+                << Name << " bond energy = " << BondEnergy << '\n'
+                << Name << " reference offset = " << Offset << '\n';
+   }
+   return {Energy, Offset};
 }
 
 } // namespace
@@ -361,82 +462,34 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
       HamiltonianRight = repeat(HamiltonianRight, PsiRight.size() / HamiltonianRight.size());
    CHECK_EQUAL(HamiltonianRight.size(), PsiRight.size());
 
-   // Construct left Hamiltonian environment.
-   StateComponent BlockHamL = Initial_E(HamiltonianLeft, PsiLeft.Basis1());
-   LeftEnergy = SolveHamiltonianMPO_Left(BlockHamL, PsiLeft, HamiltonianLeft, GMRESTol, Verbose-1);
-
-   if (Verbose > 0)
-      std::cout << "Left energy = " << LeftEnergy << '\n';
-
-   // Remove a spurious contribution from the "bond energy", which is the
-   // energy contribution from the terms in the Hamiltonian which cross the
-   // bond at a unit cell boundary. To calculate this, we need the right
-   // Hamiltonian environment for PsiLeft.
-   LinearWavefunction PsiLinear;
-   RealDiagonalOperator D;
-   std::tie(D, PsiLinear) = get_right_canonical(PsiLeft);
-
-   StateComponent BlockHamLR = Initial_F(HamiltonianLeft, PsiLinear.Basis2());
-   MatrixOperator Rho = scalar_prod(D, herm(D));
-   Rho = delta_shift(Rho, adjoint(PsiLeft.qshift()));
-
-   SolveHamiltonianMPO_Right(BlockHamLR, PsiLinear, PsiLeft.qshift(), HamiltonianLeft, Rho, GMRESTol, Verbose-1);
-   std::complex<double> BondEnergy = inner_prod(prod(PsiLeft.lambda_l(), prod(BlockHamL, PsiLeft.lambda_l())),
-                                                delta_shift(BlockHamLR, PsiLeft.qshift()));
-
-   if (Verbose > 0)
-      std::cout << "Bond energy = " << BondEnergy << '\n';
-
-   BlockHamL.back() -= BondEnergy * BlockHamL.front();
-
-   // After calculating the bond energy, we apply the left qshift to the E matrix.
-   BlockHamL = delta_shift(BlockHamL, LeftQShift);
-
-   // Measure the window energy relative to the two stationary backgrounds
-   // joined at site 0. At cut x, the left environment must include x times
-   // the left energy density. This table starts one cell before the cut at
-   // Offset + WindowLeftSites and contracts that cell from left to right.
+   // Keep the origin at site 0 as the window grows. The table on the
+   // left starts one cell before the cut at Offset + WindowLeftSites.
+   std::complex<double> LeftOffset, RightOffset;
+   std::tie(LeftEnergy, LeftOffset) = StationaryBoundary(HamLeftUC, PsiLeft, HamiltonianLeft,
+                                                       BoundarySide::Left, LeftQShift, GMRESTol, Verbose);
    double const LeftCells = (double(Offset) + WindowLeftSites) / PsiLeft.size();
-   BlockHamL.back() += (LeftCells - 1.0) * LeftEnergy * BlockHamL.front();
-
-   // Calculate the left Hamiltonian environments for each position in the unit cell.
-   HamLeftUC.push_back(BlockHamL);
-
-   HLeft = HamiltonianLeft.begin();
-   CLeft = PsiLeft.begin();
-   while (CLeft != PsiLeft.end())
+   auto const LeftShift = (LeftCells - 1.0) * LeftEnergy - LeftOffset;
+   for (auto& Block : HamLeftUC)
    {
-      StateComponent CShift = delta_shift(*CLeft, LeftQShift);
-      HamLeftUC.push_back(contract_from_left(*HLeft, herm(CShift), HamLeftUC.back(), CShift));
-      MaxStates = std::max(MaxStates, CShift.Basis2().total_dimension());
-      ++HLeft, ++CLeft;
+      Block.back() += LeftShift * Block.front();
+      MaxStates = std::max(MaxStates, Block.Basis1().total_dimension());
    }
+   HLeft = HamiltonianLeft.end();
+   CLeft = PsiLeft.end();
 
-   // Construct right Hamiltonian environment.
-   StateComponent BlockHamR = Initial_F(HamiltonianRight, PsiRight.Basis2());
-   RightEnergy = SolveHamiltonianMPO_Right(BlockHamR, PsiRight, HamiltonianRight, GMRESTol, Verbose-1);
-   if (Verbose > 0)
-      std::cout << "Right energy = " << RightEnergy << '\n';
-
-   BlockHamR = delta_shift(BlockHamR, RightQShift);
-
-   // The right environment at cut x carries minus x times the right energy
-   // density. Start one cell beyond the last complete cut of the window.
+   // The right table starts one cell beyond the last complete cut. Its
+   // Hamiltonian component is the adjoint of the physical operator.
+   std::tie(RightEnergy, RightOffset) = StationaryBoundary(HamRightUC, PsiRight, HamiltonianRight,
+                                                         BoundarySide::Right, RightQShift, GMRESTol, Verbose);
    double const RightCells = (double(Offset) + InitialWindow.size() - WindowRightSites) / PsiRight.size();
-   BlockHamR.front() -= (RightCells + 1.0) * RightEnergy * BlockHamR.back();
-
-   // Calculate the right Hamiltonian environments for each position in the unit cell.
-   HamRightUC.push_front(BlockHamR);
-
-   HRight = HamiltonianRight.end();
-   CRight = PsiRight.end();
-   while (CRight != PsiRight.begin())
+   auto const RightShift = std::conj((RightCells + 1.0) * RightEnergy + RightOffset);
+   for (auto& Block : HamRightUC)
    {
-      --HRight, --CRight;
-      StateComponent CShift = delta_shift(*CRight, RightQShift);
-      HamRightUC.push_front(contract_from_right(herm(*HRight), CShift, HamRightUC.front(), herm(CShift)));
-      MaxStates = std::max(MaxStates, CShift.Basis1().total_dimension());
+      Block.front() -= RightShift * Block.back();
+      MaxStates = std::max(MaxStates, Block.Basis1().total_dimension());
    }
+   HRight = HamiltonianRight.begin();
+   CRight = PsiRight.begin();
 
    // Initialize the boundaries for the window Hamiltonian environment.
    HamLeft = HamLeftUC.cend();
@@ -697,7 +750,7 @@ IBC_TDVP::ExpandWindowRight()
       for (StateComponent& I : HamRightUC)
       {
          I = delta_shift(I, adjoint(PsiRight.qshift()));
-         I.front() -= RightEnergy * I.back();
+         I.front() -= std::conj(RightEnergy) * I.back();
       }
 
       HRight = HamiltonianRight.begin();

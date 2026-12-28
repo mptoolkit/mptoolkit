@@ -41,40 +41,88 @@ These values hold with the dimer inside a cell or across the cell boundary.
 ## Infinite boundary conditions
 
 `mp-ibc-tdvp` evolves a finite window between stationary backgrounds.
-The energy origin depends on the **unit-cell cut** as well as the bulk
-energy densities. The code subtracts the energy of terms crossing the
-cut in a periodic continuation of the **left** background. Denote that
-bond energy by `bL`. It is printed as `Bond energy` with `-v`.
+It reports the excess energy relative to the left bulk before site 0
+and the right bulk from site 0 onwards. Terms supplied with
+`--window-operator` contribute in full. Growing the window or resuming a
+saved state preserves the reference.
 
-Let `eL` and `eR` be the bulk energies **per site**. If the two edges
-of the window `[x, y)` fall on unit-cell boundaries in their respective
-backgrounds, the constant offsets in the environments add up to
+Let `eL` and `eR` be the bulk energies per site. If the window edges
+`[x, y)` fall on cell boundaries of their respective backgrounds, the
+scalar correction to the window Hamiltonian is
 
 ```text
-x eL - y eR - bL
+x eL - y eR - left_offset - right_offset
 ```
 
-Positions are measured from the cut before site 0. For a partial cell,
-the code contracts the remaining sites explicitly. Moving an environment
-outward by a whole cell subtracts that cell's bulk energy. This keeps the phase
-reference fixed as the window grows or a saved state is resumed. Terms
-supplied via `--window-operator` still contribute to the phase.
+For a partial cell, the code contracts the remaining sites explicitly.
+
+The bond before site 0 is where the subtraction switches from the left
+bulk energy density to the right. Moving this **reference bond** one
+site to the right changes the excess energy by `eR - eL`, since one
+site now counts against the left bulk. For equal densities the phase
+is independent of the cut. For unequal densities, compare runs at the
+same physical reference bond. If that bond lies before site `c` in
+the current coordinates, the energy referred to it is
+`E(c) = E(0) + c (eR - eL)`.
+
+### Choosing the offsets
+
+Compute two offsets for each periodic background separately. Joining
+its own left and right halves must give zero excess energy. This fixes
+the **sum** of its offsets to the energy `b` of terms crossing the cut.
+To fix their **difference**, give the two halves the same mean scalar
+contribution over all cuts of the cell. This symmetric convention
+accounts for variations in the on-site energies even when no terms
+cross the cut.
+
+For a cell of length `p`, take the expectation of the left Hamiltonian
+environment after adding the first `k` sites, and call this `U(k)`.
+Define `V(k)` similarly from the right using the last `k` sites.
+Both contain the same mean bulk term for `k` sites, which cancels in
+their difference. The offsets for this background are
+
+```text
+d = mean[U(k) - V(k)] over k = 0, ..., p-1
+left_offset  = (b + d) / 2
+right_offset = (b - d) / 2
+```
+
+Use the left offset of the left background and the right offset of the
+right background. The `-v` output gives both bond energies and the two
+offsets used. Repeating a cell leaves the offsets unchanged because each
+extra whole cell contributes equally to the prefix and suffix energies.
+
+To check the change of reference, let `u` and `v` be the energies of
+terms ending and starting at the first site of a bulk cell. Count
+on-site terms in both. Advancing the cut by one site changes `b` by
+`v - u`. Each prefix loses `u` and gains a new endpoint whose energy
+averages to the bulk density `e`. The corresponding suffix gains `v`
+and loses an average of `e`. The two offsets therefore change by
+`e - u` and `v - e`, respectively. For the same wall, the raw window
+energy changes by `vR - uL`. Subtracting the changes in the offsets
+leaves exactly `eR - eL`.
+
+### Examples
 
 For `4*sum_unit(Sz(0)*Sz(1))`, flipping one spin in a Néel background
 changes two bond energies from −1 to +1. The overlap with the initial
 excitation is `exp(-4i t)`.
 
-For a domain wall, **changing the origin** can shift the phase even
-when the two bulk densities agree. For the same Hamiltonian, consider
-two ways of cutting the same chain one site apart. Each string below
-gives one repeating cell on each side, with `u` for up and `d` for down.
+With the same Hamiltonian, consider two cuts of the same domain wall
+one site apart. Each string gives one repeating cell, with `u` for up
+and `d` for down. The bond energies alternate between −1 and +1 in
+each bulk. Two consecutive −1 bonds meet at the wall.
 
-| Left cell | Right cell | Actual bond energy at the cut | `bL` | Reported energy |
-| --- | --- | ---: | ---: | ---: |
-| `uudd` | `uddu` | −1 | −1 | 0 |
-| `uddu` | `dduu` | −1 | +1 | −2 |
+| Left cell | Right cell | Bond at the cut | Left offset | Right offset | Excess energy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `uudd` | `uddu` | −1 | −½ | +½ | −1 |
+| `uddu` | `dduu` | −1 | +½ | −½ | −1 |
 
-Both bulk densities vanish. At `t = 0.5` the overlaps with the respective
-initial states are `1` and `exp(i)`. Use the same cut when comparing
-spectra. An energy offset shifts the frequency origin, which can also
-matter when comparing against older runs.
+The overlap with each initial state is `exp(i t)`. For an example with
+only on-site terms, take `2*sum_unit(Sz(0))` and the wall `ud|du`. No
+term crosses the cut. The two adjacent down spins give an excess energy
+of −1. Both offsets are +½, entirely from the prefix and suffix terms.
+
+For unequal densities, replace the right cell in the table with `uuuu`.
+The densities are now 0 and +1. Moving the reference bond one site to
+the right changes the energy from −1 to 0.
