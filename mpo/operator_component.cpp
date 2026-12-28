@@ -315,9 +315,10 @@ OperatorComponent
 tensor_row_sum(OperatorComponent const& A,
                OperatorComponent const& B)
 {
-   if (A.is_null())
+   // A zero block still contributes columns. Skip only an uninitialized basis.
+   if (A.Basis2().is_null())
       return B;
-   if (B.is_null())
+   if (B.Basis2().is_null())
       return A;
    return tensor_row_sum(A, B, SumBasis<BasisList>(A.Basis2(), B.Basis2()));
 }
@@ -354,13 +355,14 @@ tensor_col_sum(OperatorComponent const& A,
    return Result;
 }
 
- OperatorComponent
-   tensor_col_sum(OperatorComponent const& A,
+OperatorComponent
+tensor_col_sum(OperatorComponent const& A,
                OperatorComponent const& B)
 {
-   if (A.is_null())
+   // A zero block still contributes rows. Skip only an uninitialized basis.
+   if (A.Basis1().is_null())
       return B;
-   if (B.is_null())
+   if (B.Basis1().is_null())
       return A;
    return tensor_col_sum(A, B, SumBasis<BasisList>(A.Basis1(), B.Basis1()));
 }
