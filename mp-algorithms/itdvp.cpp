@@ -494,68 +494,77 @@ iTDVP::CalculateEps()
    Eps1SqSum = 0.0;
    Eps2SqSum = 0.0;
 
-   *C = prod(*C, LambdaR);
+   // Measure on a copy. The diagnostic SVDs can change the gauge and rank
+   // of the tensors and would invalidate the environments for the next sweep.
+   LinearWavefunction PsiLocal = Psi;
+   auto CLocal = PsiLocal.end();
+   for (auto It = C; It != Psi.end(); ++It)
+      --CLocal;
+   auto HLocal = H;
+   StateComponent LeftEnv = HamL.front();
+   auto RightEnvs = HamR;
+   int SiteLocal = Site;
+
+   *CLocal = prod(*CLocal, LambdaR);
 
    // Right-orthogonalize the unit cell.
-   while (Site > LeftStop)
+   while (SiteLocal > LeftStop)
    {
       // Perform SVD to right-orthogonalize current site.
       MatrixOperator U;
       RealDiagonalOperator D;
 
-      std::tie(U, D) = OrthogonalizeBasis1(*C);
+      std::tie(U, D) = OrthogonalizeBasis1(*CLocal);
 
       // Update the effective Hamiltonian.
-      HamR.push_front(contract_from_right(herm(*H), *C, HamR.front(), herm(*C)));
+      RightEnvs.push_front(contract_from_right(herm(*HLocal), *CLocal, RightEnvs.front(), herm(*CLocal)));
 
       // Move to the next site.
-      --Site;
-      --H;
-      --C;
+      --SiteLocal;
+      --HLocal;
+      --CLocal;
 
-      *C = prod(*C, U*D);
-
-      HamL.pop_back();
+      *CLocal = prod(*CLocal, U*D);
    }
 
    {
       // Perform SVD to right-orthogonalize current site for NullSpace1.
-      StateComponent CRightOrtho = *C;
+      StateComponent CRightOrtho = *CLocal;
       OrthogonalizeBasis1(CRightOrtho);
 
       // Calculate the right half of epsilon_2 for the left end of the unit cell.
-      Y.push_back(contract_from_right(herm(*H), NullSpace1(CRightOrtho), HamR.front(), herm(*C)));
+      Y.push_back(contract_from_right(herm(*HLocal), NullSpace1(CRightOrtho), RightEnvs.front(), herm(*CLocal)));
    }
 
-   while (Site < RightStop)
+   while (SiteLocal < RightStop)
    {
       // Perform SVD to left-orthogonalize current site.
       MatrixOperator Vh;
       RealDiagonalOperator D;
 
-      std::tie(D, Vh) = OrthogonalizeBasis2(*C);
+      std::tie(D, Vh) = OrthogonalizeBasis2(*CLocal);
 
       // Calculate the left half of epsilon_2.
-      X.push_back(contract_from_left(*H, herm(NullSpace2(*C)), HamL.back(), *C));
+      X.push_back(contract_from_left(*HLocal, herm(NullSpace2(*CLocal)), LeftEnv, *CLocal));
 
       // Update the effective Hamiltonian.
-      HamL.push_back(contract_from_left(*H, herm(*C), HamL.back(), *C));
+      LeftEnv = contract_from_left(*HLocal, herm(*CLocal), LeftEnv, *CLocal);
 
       // Move to the next site.
-      ++Site;
-      ++H;
-      ++C;
+      ++SiteLocal;
+      ++HLocal;
+      ++CLocal;
 
-      StateComponent CRightOrtho = prod(Vh, *C);
-      *C = prod(D*Vh, *C);
+      StateComponent CRightOrtho = prod(Vh, *CLocal);
+      *CLocal = prod(D*Vh, *CLocal);
 
-      HamR.pop_front();
+      RightEnvs.pop_front();
 
       // Calculate the right half of epsilon_2.
-      Y.push_back(contract_from_right(herm(*H), NullSpace1(CRightOrtho), HamR.front(), herm(*C)));
+      Y.push_back(contract_from_right(herm(*HLocal), NullSpace1(CRightOrtho), RightEnvs.front(), herm(*CLocal)));
 
       // Calculate error measures epsilon_1 and epsilon_2 and add to sums.
-      double Eps1Sq = norm_frob_sq(scalar_prod(HamL.back(), herm(Y.back())));
+      double Eps1Sq = norm_frob_sq(scalar_prod(LeftEnv, herm(Y.back())));
       double Eps2Sq = norm_frob_sq(scalar_prod(X.back(), herm(Y.back())));
       Eps1SqSum += Eps1Sq;
       Eps2SqSum += Eps2Sq;
@@ -563,7 +572,7 @@ iTDVP::CalculateEps()
       if (Verbose > 1)
       {
          std::cout << "Timestep=" << TStep
-                   << " Site=" << Site
+                   << " Site=" << SiteLocal
                    << " Eps1Sq=" << Eps1Sq
                    << " Eps2Sq=" << Eps2Sq
                    << '\n';
@@ -571,31 +580,24 @@ iTDVP::CalculateEps()
    }
 
    // We handle the rightmost site separately.
-   E = inner_prod(contract_from_left(*H, herm(*C), HamL.back(), *C), HamR.front());
+   auto const Energy = inner_prod(contract_from_left(*HLocal, herm(*CLocal), LeftEnv, *CLocal), RightEnvs.front());
 
    // Perform SVD to left-orthogonalize the rightmost site.
-   MatrixOperator Vh;
-   RealDiagonalOperator D;
+   auto Vh = OrthogonalizeBasis2(*CLocal).second;
+   *CLocal = prod(*CLocal, Vh);
 
-   std::tie(D, Vh) = OrthogonalizeBasis2(*C);
-
-   // Ensure that the left and right bases of LambdaR are the same.
-   *C = prod(*C, Vh);
-   LambdaR = herm(Vh)*(D*Vh);
-
-   // Update left block Hamiltonian.
-   BlockHamL = contract_from_left(*H, herm(*C), HamL.back(), *C);
-   BlockHamL.back() -= E * BlockHamL.front();
-   HamL.front() = delta_shift(BlockHamL, QShift);
+   // Project out the energy contribution at the unit-cell boundary.
+   auto BlockLeft = contract_from_left(*HLocal, herm(*CLocal), LeftEnv, *CLocal);
+   BlockLeft.back() -= Energy * BlockLeft.front();
 
    // Calculate the left half of epsilon_2.
-   X.push_back(contract_from_left(*H, herm(NullSpace2(*C)), HamL.back(), *C));
+   X.push_back(contract_from_left(*HLocal, herm(NullSpace2(*CLocal)), LeftEnv, *CLocal));
 
    Y.push_back(delta_shift(Y.front(), adjoint(QShift)));
    Y.pop_front();
 
    // Calculate error measures epsilon_1 and epsilon_2 and add to sums.
-   double Eps1Sq = norm_frob_sq(scalar_prod(BlockHamL, herm(Y.back())));
+   double Eps1Sq = norm_frob_sq(scalar_prod(BlockLeft, herm(Y.back())));
    double Eps2Sq = norm_frob_sq(scalar_prod(X.back(), herm(Y.back())));
    Eps1SqSum += Eps1Sq;
    Eps2SqSum += Eps2Sq;
@@ -610,31 +612,42 @@ iTDVP::CalculateEps()
    }
 
    if (NEps > 2)
-      this->CalculateEpsN(X, Y);
+      this->CalculateEpsNForCell(PsiLocal, X, Y);
 }
 
 void
 iTDVP::CalculateEpsN(std::deque<StateComponent> X, std::deque<StateComponent> Y)
 {
-   EpsNSqSum = std::vector<double>(NEps-2, 0.0);
-   std::deque<StateComponent>::const_iterator Xi = X.end();
-   --Xi;
-   std::deque<StateComponent>::const_iterator Yi = Y.end();
-   --Yi;
+   this->CalculateEpsNForCell(Psi, X, Y);
+}
 
-   while (Site >= LeftStop)
+void
+iTDVP::CalculateEpsNForCell(LinearWavefunction const& PsiLocal,
+                           std::deque<StateComponent> const& X, std::deque<StateComponent> const& Y)
+{
+   EpsNSqSum = std::vector<double>(NEps-2, 0.0);
+   // Decrement at the top so the last iteration never steps before begin().
+   auto Ci = PsiLocal.end();
+   auto Hi = HamMPO.end();
+   auto Xi = X.end();
+   auto Yi = Y.end();
+   for (int Pos = RightStop; Pos >= LeftStop; --Pos)
    {
-      LinearWavefunction::iterator CiLocal = C;
-      BasicTriangularMPO::const_iterator HLocal = H;
-      std::deque<StateComponent>::const_iterator XiLocal = Xi;
+      --Ci;
+      --Hi;
+      --Xi;
+      --Yi;
+      auto CiLocal = Ci;
+      auto HLocal = Hi;
+      auto XiLocal = Xi;
       StateComponent YLocal = *Yi;
-      int SiteLocal = Site;
+      int SiteLocal = Pos;
       int NShifts = 0;
 
       if (Verbose > 1)
       {
          std::cout << "Timestep=" << TStep
-                   << " Site=" << Site;
+                   << " Site=" << Pos;
       }
 
       for (int i = 0; i < NEps-2; ++i)
@@ -648,7 +661,7 @@ iTDVP::CalculateEpsN(std::deque<StateComponent> X, std::deque<StateComponent> Y)
 
          if (SiteLocal == LeftStop)
          {
-            CiLocal = Psi.end();
+            CiLocal = PsiLocal.end();
             HLocal = HamMPO.end();
             XiLocal = X.end();
             SiteLocal = RightStop+1;
@@ -669,15 +682,7 @@ iTDVP::CalculateEpsN(std::deque<StateComponent> X, std::deque<StateComponent> Y)
 
       if (Verbose > 1)
          std::cout << '\n';
-
-      --C, --H, --Xi, --Yi, --Site;
    }
-
-   C = Psi.end();
-   --C;
-   H = HamMPO.end();
-   --H;
-   Site = RightStop;
 }
 
 void

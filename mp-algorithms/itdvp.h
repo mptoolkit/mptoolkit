@@ -61,7 +61,7 @@ class iTDVP : public TDVP
       // Evolve the chain by one timestep using single-site TDVP.
       void Evolve(bool Expand);
 
-      // Calculate the error measures epsilon_1 and epsilon_2.
+      // Measure the requested errors without changing the state used for evolution.
       void CalculateEps();
 
       // Calculate the error measures epsilon_3 to epsilon_NEps.
@@ -112,6 +112,10 @@ class iTDVP : public TDVP
       InfiniteWavefunctionLeft PsiCanonical;
       // Flag to check whether the canonical form has been constructed for the current unit cell.
       bool Canonicalized;
+
+   private:
+      void CalculateEpsNForCell(LinearWavefunction const& PsiLocal,
+                                std::deque<StateComponent> const& X, std::deque<StateComponent> const& Y);
 };
 
 #endif
