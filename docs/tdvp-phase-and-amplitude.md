@@ -129,6 +129,21 @@ as bond energies and the offsets used. Individual environment scalars
 can depend on the MPO representation. The excess energy combines both
 offsets with the window energy, cancelling that dependence.
 
+### Geometric tails close to unity
+
+For a geometric interaction, let `q` be the diagonal factor over one
+MPO cell. The trace calculation sums a tail by dividing its source by
+`1 - q`. An exact identity channel has a separate solution. If
+`0 < |1 - q| < 1e-12`, the Hamiltonian solver treats the channel as an
+identity. In this case `mp-ibc-tdvp` reports an unresolved MPO decay
+and stops before evolution. Dropping the tail can produce a finite
+phase error even for a very small coupling.
+
+The diagnostic gives the channel, cell length and gap. For a per-site
+factor `r`, the factor over `p` sites is `q = r^p`. Repeating the unit
+cell can therefore bring the gap above the threshold. The `--gmrestol`
+option controls the linear solve and leaves this threshold unchanged.
+
 ### Examples
 
 For `4*sum_unit(Sz(0)*Sz(1))`, flipping one spin in a Néel background

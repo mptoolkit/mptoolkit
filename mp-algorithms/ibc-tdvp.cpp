@@ -27,6 +27,8 @@
 #include "linearalgebra/eigen.h"
 #include "parser/parser.h"
 #include <iterator>
+#include <sstream>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -157,11 +159,11 @@ PhysicalTrace(OperatorComponent const& Site)
    double const Dim = Site.LocalBasis1().total_degree();
    for (auto Row = iterate(Site.data()); Row; ++Row)
    {
-      if (Site.Basis1()[Row.index()] != Scalar)
-         continue;
       for (auto Entry = iterate(Row); Entry; ++Entry)
       {
-         if (Site.Basis2()[Entry.index2()] != Scalar)
+         // Only the scalar sector contributes to the trace boundaries.
+         // Keep the other diagonal sectors for the decay check as well.
+         if (Site.Basis1()[Entry.index1()] != Site.Basis2()[Entry.index2()])
             continue;
          auto const Value = trace(project(*Entry, Scalar)) / Dim;
          if (Value != 0.0)
@@ -199,12 +201,26 @@ TraceEnvironments(BasicTriangularMPO const& H)
    L[0] = R[Last] = 1.0;
 
    // Solve the periodic trace equations for the intermediate channels.
-   // Sum geometric tails exactly. As in the Hamiltonian solve, choose
-   // zero constant coefficient for an identity diagonal.
+   // An exact identity has a free constant coefficient. A decaying
+   // channel has a unique one, even when the Hamiltonian solver would
+   // round its diagonal to unity. Reject that ambiguity before either
+   // solve, even if the trace source on this side happens to vanish.
    auto SumTail = [&](int i, std::complex<double> Source)
    {
       auto const Gap = 1.0 - Cell(i,i);
-      return std::abs(Gap) < DefaultEigenUnityEpsilon ? 0.0 : Source / Gap;
+      if (Gap == 0.0)
+         return std::complex<double>{};
+      if (std::abs(Gap) < DefaultEigenUnityEpsilon)
+      {
+         std::ostringstream Msg;
+         Msg.precision(15);
+         Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << i
+             << " of the " << N << "-site cell. The nonzero gap |1 - q| = " << std::abs(Gap)
+             << " is below the Hamiltonian solver's unity tolerance of " << DefaultEigenUnityEpsilon
+             << ". The domain-wall energy reference would be unreliable.";
+         throw std::runtime_error(Msg.str());
+      }
+      return Source / Gap;
    };
    for (int i = 0; i < Last; ++i)
    {

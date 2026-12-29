@@ -711,8 +711,14 @@ add_test(NAME algorithms.tdvp-expansion
           --construct "$<TARGET_FILE:mp-construct>"
           --model "$<TARGET_FILE:spinchain-u1>"
 )
+add_test(NAME algorithms.ibc-tdvp-decay
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ibc_tdvp_decay.py"
+          "$<TARGET_FILE:spinchain-u1>" "$<TARGET_FILE:mp-construct>"
+          "$<TARGET_FILE:mp-ibc-create>" "$<TARGET_FILE:mp-ibc-tdvp>"
+)
 set_tests_properties(algorithms.expansion-oversampling algorithms.expansion-growth
-                     algorithms.dmrg-expansion-defaults algorithms.tdvp-expansion PROPERTIES
+                     algorithms.dmrg-expansion-defaults algorithms.tdvp-expansion
+                     algorithms.ibc-tdvp-decay PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_NUM_THREADS=1"
 )
