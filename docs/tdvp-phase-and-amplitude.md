@@ -145,13 +145,19 @@ For a detectable decay in this interval, `mp-ibc-tdvp` reports an
 unresolved MPO decay and stops before evolution. Dropping the tail
 can produce a finite phase error even for a very small coupling.
 
+The normalized trace can round away a small decay, even when all the
+diagonal entries are identical. For a product of scalar identities in
+this interval, the code checks the common stored diagonal entry at each
+site and recomputes the product. This also applies when the trace gives
+exactly one.
+
 A string of phases can return to unity up to rounding. For example,
-`exp(i*pi)` and `-1` both give an identity over two sites. For a
-residual within `8 p` times double precision machine epsilon over `p`
-sites, the code checks the individual factors. Real factors must be
-exactly +1 or −1. For complex factors the modulus must be within one
-machine epsilon of unity. A decay this small in a complex phase can
-be indistinguishable from roundoff.
+`exp(i*pi)` and `-1` both give an identity over two sites. A nonzero
+residual is accepted only if it is within `8 p` times double precision
+machine epsilon over `p` sites and each factor's squared modulus is
+consistent with rounding a unit phase. This requires exactly ±1 or ±i
+on the coordinate axes. For other angles, a decay comparable to the
+rounding of the two components can be indistinguishable from a phase.
 
 The diagnostic gives the channel, cell length and gap. For a per-site
 factor `r`, the factor over `p` sites is `q = r^p`. Repeating the unit

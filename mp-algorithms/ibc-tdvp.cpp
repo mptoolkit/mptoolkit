@@ -25,8 +25,9 @@
 #include "lattice/infinite-parser.h"
 #include "lattice/unitcell-parser.h"
 #include "linearalgebra/eigen.h"
-#include "mpo/operator_utilities.h"
 #include "parser/parser.h"
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <limits>
 #include <sstream>
@@ -180,30 +181,49 @@ struct TraceBoundaries
    std::vector<TraceVector> Left, Right;
 };
 
-// A commensurate phase such as exp(i*pi) can return to unity up to
-// roundoff over a cell. Check the individual factors because a slow
-// real decay can produce an equally small cell gap.
+// Test the squared modulus without rounding it to one first. A rounded
+// unit phase has component errors at most eps/4 on [-1,1], contributing
+// at most (x+y)*eps/2 to the squared modulus to first order. The inner
+// fma adds at most |r|*eps/2. Square the larger component first to keep
+// that error small, especially near the real and imaginary axes.
 bool
-RoundedPhaseProduct(BasicTriangularMPO const& H, int Channel, double Gap)
+IsRoundedUnitPhase(std::complex<double> z)
 {
-   constexpr double Eps = std::numeric_limits<double>::epsilon();
-   if (Gap > 8.0 * H.size() * Eps)
-      return false;
+   auto const [x, y] = std::minmax({std::abs(z.real()), std::abs(z.imag())});
+   double const r = std::fma(y, y, -1.0);
+   double const Tol = (x + y + std::abs(r)) * (0.5 * std::numeric_limits<double>::epsilon());
+   return std::abs(std::fma(x, x, r)) <= Tol;
+}
 
+// The solver classifies the whole cell using a normalized trace. In
+// the identity branch even a zero trace gap can hide a decay, since
+// averaging identical diagonal entries can change the last few bits.
+// Check the stored coefficients of a scalar identity product directly.
+double
+IdentityGap(BasicTriangularMPO const& H, int Channel, double TraceGap)
+{
    auto const Diagonal = H(Channel, Channel);
    if (!classify(Diagonal, DefaultEigenUnityEpsilon).is_identity())
-      return false;
+      return TraceGap;
 
-   // A real unit factor is exactly representable (+1 or -1). For a
-   // complex phase allow rounding in its real and imaginary parts.
+   std::complex<double> Product = 1.0;
+   bool AllPhases = true;
    for (auto const& Site : Diagonal)
    {
-      auto const Factor = PropIdent(Site(0,0).scalar(), DefaultEigenUnityEpsilon);
-      double const Tol = Factor.imag() == 0.0 ? 0.0 : Eps;
-      if (std::abs(std::abs(Factor) - 1.0) > Tol)
-         return false;
+      auto const Op = Site(0,0).scalar();
+      auto const Factor = Op(0,0);
+      for (int j = 1; j < Op.size1(); ++j)
+         if (Op(j,j) != Factor)
+            return TraceGap;
+
+      Product *= Factor;
+      AllPhases = AllPhases && IsRoundedUnitPhase(Factor);
    }
-   return true;
+
+   double const Gap = std::abs(1.0 - Product);
+   if (AllPhases && Gap <= 8.0 * H.size() * std::numeric_limits<double>::epsilon())
+      return 0.0;
+   return Gap;
 }
 
 TraceBoundaries
@@ -236,17 +256,16 @@ TraceEnvironments(BasicTriangularMPO const& H)
    auto SumTail = [&](int i, std::complex<double> Source)
    {
       auto const Gap = 1.0 - Cell(i,i);
-      if (Gap == 0.0)
-         return std::complex<double>{};
       if (std::abs(Gap) < DefaultEigenUnityEpsilon)
       {
-         if (RoundedPhaseProduct(H, i, std::abs(Gap)))
+         double const Residual = IdentityGap(H, i, std::abs(Gap));
+         if (Residual == 0.0)
             return std::complex<double>{};
          std::ostringstream Msg;
          Msg.precision(15);
          Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << i
-             << " of the " << N << "-site cell. The nonzero gap |1 - q| = " << std::abs(Gap)
-             << " is below the Hamiltonian solver's unity tolerance of " << DefaultEigenUnityEpsilon
+             << " of the " << N << "-site cell. The nonzero gap |1 - q| = " << Residual
+             << " is unresolved at the Hamiltonian solver's unity tolerance of " << DefaultEigenUnityEpsilon
              << ". The domain-wall energy reference would be unreliable.";
          throw std::runtime_error(Msg.str());
       }
