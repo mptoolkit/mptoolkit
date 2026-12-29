@@ -61,7 +61,13 @@ scalar correction to the window Hamiltonian is
 x eL - y eR - left_offset - right_offset
 ```
 
-For a partial cell, the code contracts the remaining sites explicitly.
+For a partial cell, the correction follows the trailing MPO diagonal
+from the left and the adjoint of the leading diagonal from the right.
+These diagonals can differ inside a cell even when both give the
+identity over a full cell. For example, in `sum_k(pi,2*Sz(0))` the
+leading diagonal changes sign at each site. On the spin-½ Néel state
+`ud|ud`, this field and `sum_unit(sites=2,2*Sz(0)-2*Sz(1))` both give
+zero excess energy for any window edges, including during growth.
 
 The bond before site 0 is where the subtraction switches from the left
 bulk energy density to the right. Moving this **reference bond** one
