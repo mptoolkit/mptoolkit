@@ -170,12 +170,18 @@ CommonDiagonal(SimpleOperator const& Op)
    return Value;
 }
 
+std::complex<double>
+NormalizedTrace(SimpleOperator const& Op)
+{
+   auto const Common = CommonDiagonal(Op);
+   return Common ? *Common : trace(Op) / double(Op.Basis1().total_degree());
+}
+
 TraceMatrix
 PhysicalTrace(OperatorComponent const& Site)
 {
    TraceMatrix Result(Site.size1(), Site.size2());
    QuantumNumber const Scalar(Site.GetSymmetryList());
-   double const Dim = Site.LocalBasis1().total_degree();
    for (auto Row = iterate(Site.data()); Row; ++Row)
    {
       for (auto Entry = iterate(Row); Entry; ++Entry)
@@ -184,9 +190,7 @@ PhysicalTrace(OperatorComponent const& Site)
          // Keep the other diagonal sectors for the decay check as well.
          if (Site.Basis1()[Entry.index1()] != Site.Basis2()[Entry.index2()])
             continue;
-         auto const Op = project(*Entry, Scalar);
-         auto const Common = CommonDiagonal(Op);
-         auto const Value = Common ? *Common : trace(Op) / Dim;
+         auto const Value = NormalizedTrace(project(*Entry, Scalar));
          if (Value != 0.0)
             Result(Entry.index1(), Entry.index2()) = Value;
       }
@@ -351,6 +355,32 @@ TraceEnvironments(BasicTriangularMPO const& H)
 }
 
 enum class BoundarySide { Left, Right };
+
+// Both outer MPO strings are identities over a full cell, but their
+// factors at a partial cut can differ. Propagate a scalar correction
+// from the cell boundary in the channel that carries the Hamiltonian.
+void
+ShiftBoundary(std::deque<StateComponent>& Blocks, BasicTriangularMPO const& H,
+              BoundarySide Side, std::complex<double> Shift)
+{
+   if (Shift == 0.0)
+      return;
+   int const N = H.size();
+   DEBUG_CHECK_EQUAL(Blocks.size(), N+1);
+   bool const Left = Side == BoundarySide::Left;
+   for (int k = 0; k <= N; ++k)
+   {
+      auto& Block = Blocks[Left ? k : N-k];
+      auto& Term = Left ? Block.back() : Block.front();
+      // The right environment stores the adjoint of the contraction.
+      Term += (Left ? Shift : std::conj(Shift)) * MatrixOperator::make_identity(Block.Basis1());
+      if (k < N)
+      {
+         auto const Factor = Left ? H[k].bottom_right() : H[N-1-k].top_left();
+         Shift *= NormalizedTrace(Factor.scalar());
+      }
+   }
+}
 
 // A bulk cell with no excitation must have zero excess energy. This fixes
 // the sum of the offsets on its two semi-infinite environments to be the
@@ -688,11 +718,9 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
                                                        Traces, BoundarySide::Left, LeftQShift, GMRESTol, Verbose);
    double const LeftCells = (double(Offset) + WindowLeftSites) / PsiLeft.size();
    auto const LeftShift = (LeftCells - 1.0) * LeftEnergy - LeftOffset;
-   for (auto& Block : HamLeftUC)
-   {
-      Block.back() += LeftShift * Block.front();
+   ShiftBoundary(HamLeftUC, HamiltonianLeft, BoundarySide::Left, LeftShift);
+   for (auto const& Block : HamLeftUC)
       MaxStates = std::max(MaxStates, Block.Basis1().total_dimension());
-   }
    HLeft = HamiltonianLeft.end();
    CLeft = PsiLeft.end();
 
@@ -701,12 +729,10 @@ IBC_TDVP::IBC_TDVP(IBCWavefunction const& Psi_, WindowHamiltonian const& Ham_, I
    std::tie(RightEnergy, RightOffset) = StationaryBoundary(HamRightUC, PsiRight, HamiltonianRight,
                                                          Traces, BoundarySide::Right, RightQShift, GMRESTol, Verbose);
    double const RightCells = (double(Offset) + InitialWindow.size() - WindowRightSites) / PsiRight.size();
-   auto const RightShift = std::conj((RightCells + 1.0) * RightEnergy + RightOffset);
-   for (auto& Block : HamRightUC)
-   {
-      Block.front() -= RightShift * Block.back();
+   auto const RightShift = -(RightCells + 1.0) * RightEnergy - RightOffset;
+   ShiftBoundary(HamRightUC, HamiltonianRight, BoundarySide::Right, RightShift);
+   for (auto const& Block : HamRightUC)
       MaxStates = std::max(MaxStates, Block.Basis1().total_dimension());
-   }
    HRight = HamiltonianRight.begin();
    CRight = PsiRight.begin();
 
@@ -923,10 +949,8 @@ IBC_TDVP::ExpandWindowLeft()
       LeftQShift = delta_shift(LeftQShift, PsiLeft.qshift());
 
       for (StateComponent& I : HamLeftUC)
-      {
          I = delta_shift(I, PsiLeft.qshift());
-         I.back() -= LeftEnergy * I.front();
-      }
+      ShiftBoundary(HamLeftUC, HamiltonianLeft, BoundarySide::Left, -LeftEnergy);
 
       HLeft = HamiltonianLeft.end();
       CLeft = PsiLeft.end();
@@ -967,10 +991,8 @@ IBC_TDVP::ExpandWindowRight()
       RightQShift = delta_shift(RightQShift, adjoint(PsiRight.qshift()));
 
       for (StateComponent& I : HamRightUC)
-      {
          I = delta_shift(I, adjoint(PsiRight.qshift()));
-         I.front() -= std::conj(RightEnergy) * I.back();
-      }
+      ShiftBoundary(HamRightUC, HamiltonianRight, BoundarySide::Right, -RightEnergy);
 
       HRight = HamiltonianRight.begin();
       CRight = PsiRight.begin();

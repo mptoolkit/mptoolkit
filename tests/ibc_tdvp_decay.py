@@ -1,4 +1,4 @@
-"""Check the IBC energy reference when a geometric decay is close to unity."""
+"""Check the IBC energy reference for geometric strings and phases."""
 
 from pathlib import Path
 import re
@@ -23,17 +23,51 @@ class IBCDecay(unittest.TestCase):
                              "-n", "1", "-s", "1", "-m", "4", "--fixed-window", *args,
                              status=status)
 
-    def check_energy(self, result, expected):
+    def check_energy(self, result, expected, steps=1):
         energies = re.findall(r" E=(\S+)", result.stdout)
-        self.assertEqual(len(energies), 2, result.stdout)
+        self.assertEqual(len(energies), steps + 1, result.stdout)
         for energy in energies:
             self.assertAlmostEqual(float(energy), expected, delta=1e-10)
 
-    def make_wall(self, left, right):
-        self.run_tool(model, "-S", "1", "-o", "lat")
+    def make_wall(self, left, right, spin="1"):
+        self.run_tool(model, "-S", spin, "-o", "lat")
         self.run_tool(construct, "-l", "lat", "-o", "L", "--", left)
         self.run_tool(construct, "-l", "lat", "-o", "R", "--", right)
         self.run_tool(create, "L", "R", "-o", "wall", "--boundary-lambda")
+
+    def test_staggered_field(self):
+        # Each spin contributes +1 in the Neel state. Joining it to itself
+        # must cost zero even when a window edge cuts the two-site cell.
+        self.make_wall("0.5:-0.5", "0.5:-0.5", spin="0.5")
+        fields = ("sum_k(pi,2*Sz(0))", "sum_kink(-I(0),2*Sz(0))",
+                  "sum_unit(sites=2,2*Sz(0)-2*Sz(1))")
+        windows = [("--fixed-window",),
+                   ("--fixed-window", "--ewleft", "-1", "--ewright", "0"),
+                   ("--fixed-window", "--ewleft", "0", "--ewright", "1"),
+                   ("--n-expand", "1")]
+        for i, field in enumerate(fields):
+            for j, args in enumerate(windows):
+                with self.subTest(field=field, window=args):
+                    out = f"staggered{i}-{j}"
+                    result = self.run_tool(tdvp, "-w", "wall", "-H", "lat:" + field,
+                                           "-o", out, "-t", "0.1", "-n", "2", "-s", "2",
+                                           "-m", "4", *args)
+                    self.check_energy(result, 0.0, steps=2)
+                    result = self.run_tool(overlap, "--quiet", "--real", "--imag",
+                                           "wall", out + ".t0.2")
+                    z = complex(*map(float, result.stdout.split()))
+                    self.assertAlmostEqual(z, 1.0, delta=1e-10)
+
+    def test_complex_boundary_phase(self):
+        # The leading diagonal advances by i per site, so the right
+        # environment must use -i. The odd sites have Sz = 0, giving
+        # real site energies (1, 0, 1, 0) on this product state.
+        self.make_wall("1:0:-1:0", "1:0:-1:0")
+        result = self.evolve("wall", "lat:sum_kink(i*I(0),Sz(0))", "out")
+        self.check_energy(result, 0.0)
+        result = self.run_tool(overlap, "--quiet", "--real", "--imag", "wall", "out.t0.1")
+        z = complex(*map(float, result.stdout.split()))
+        self.assertAlmostEqual(z, 1.0, delta=1e-10)
 
     def test_geometric_field(self):
         # g sum_n (1-g)^n = 1. Averaging three identical diagonal
