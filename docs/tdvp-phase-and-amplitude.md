@@ -46,6 +46,13 @@ and the right bulk from site 0 onwards. Terms supplied with
 `--window-operator` contribute in full. Growing the window or resuming a
 saved state preserves the reference.
 
+The cut-independence results below assume that the interactions crossing
+a bond are absolutely summable. This includes finite-range interactions
+and exponentially decaying tails. For bounded two-site operators with
+couplings `J(d)`, a sufficient condition is that `sum_d d |J(d)|` converges.
+There are `d` pairs at distance `d` across a given bond. Undamped strings
+need a separate choice of boundary condition, discussed below.
+
 Let `eL` and `eR` be the bulk energies per site. If the window edges
 `[x, y)` fall on cell boundaries of their respective backgrounds, the
 scalar correction to the window Hamiltonian is
@@ -59,11 +66,11 @@ For a partial cell, the code contracts the remaining sites explicitly.
 The bond before site 0 is where the subtraction switches from the left
 bulk energy density to the right. Moving this **reference bond** one
 site to the right changes the excess energy by `eR - eL`, since one
-site now counts against the left bulk. For equal densities the phase
-is independent of the cut. For unequal densities, compare runs at the
-same physical reference bond. If that bond lies before site `c` in
-the current coordinates, the energy referred to it is
-`E(c) = E(0) + c (eR - eL)`.
+site now counts against the left bulk. Under the summability condition
+above, the phase is independent of the cut for equal densities. For
+unequal densities, compare runs at the same physical reference bond.
+If that bond lies before site `c` in the current coordinates, the energy
+referred to it is `E(c) = E(0) + c (eR - eL)`.
 
 ### Which sites carry the energy?
 
@@ -133,16 +140,42 @@ offsets with the window energy, cancelling that dependence.
 
 For a geometric interaction, let `q` be the diagonal factor over one
 MPO cell. The trace calculation sums a tail by dividing its source by
-`1 - q`. An exact identity channel has a separate solution. If
-`0 < |1 - q| < 1e-12`, the Hamiltonian solver treats the channel as an
-identity. In this case `mp-ibc-tdvp` reports an unresolved MPO decay
-and stops before evolution. Dropping the tail can produce a finite
-phase error even for a very small coupling.
+`1 - q`. The Hamiltonian solver treats `|1 - q| < 1e-12` as an identity.
+For a detectable decay in this interval, `mp-ibc-tdvp` reports an
+unresolved MPO decay and stops before evolution. Dropping the tail
+can produce a finite phase error even for a very small coupling.
+
+A string of phases can return to unity up to rounding. For example,
+`exp(i*pi)` and `-1` both give an identity over two sites. For a
+residual within `8 p` times double precision machine epsilon over `p`
+sites, the code checks the individual factors. Real factors must be
+exactly +1 or −1. For complex factors the modulus must be within one
+machine epsilon of unity. A decay this small in a complex phase can
+be indistinguishable from roundoff.
 
 The diagnostic gives the channel, cell length and gap. For a per-site
 factor `r`, the factor over `p` sites is `q = r^p`. Repeating the unit
 cell can therefore bring the gap above the threshold. The `--gmrestol`
 option controls the linear solve and leaves this threshold unchanged.
+
+### Undamped strings
+
+An intermediate identity channel has a free constant. The solver sets
+it to zero at the cell boundary. With nonzero local polarization, moving
+that boundary can change the answer even at equal bulk densities.
+
+For example, take `sum_string_inner(Sz(0),r*I(0),Sz(0))` on the Néel
+wall `ud|du`. The wall reverses the sign of the `d` pairs crossing
+it at distance `d`. For `0 < r < 1`, the energy at either cut is
+
+```text
+E(r) = -1/2 sum_{d >= 1} d (-1)^d r^(d-1) = 1 / (2 (1+r)^2).
+```
+
+The limit as `r` approaches one is 1/8. At `r = 1` the series diverges.
+Setting `r = 1` directly gives 0 at this cut and 1/2 when the origin
+moves one site left on the same physical chain. To study the limit
+from below, use resolved decays and extrapolate.
 
 ### Examples
 

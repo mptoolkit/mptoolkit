@@ -25,8 +25,10 @@
 #include "lattice/infinite-parser.h"
 #include "lattice/unitcell-parser.h"
 #include "linearalgebra/eigen.h"
+#include "mpo/operator_utilities.h"
 #include "parser/parser.h"
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -178,6 +180,32 @@ struct TraceBoundaries
    std::vector<TraceVector> Left, Right;
 };
 
+// A commensurate phase such as exp(i*pi) can return to unity up to
+// roundoff over a cell. Check the individual factors because a slow
+// real decay can produce an equally small cell gap.
+bool
+RoundedPhaseProduct(BasicTriangularMPO const& H, int Channel, double Gap)
+{
+   constexpr double Eps = std::numeric_limits<double>::epsilon();
+   if (Gap > 8.0 * H.size() * Eps)
+      return false;
+
+   auto const Diagonal = H(Channel, Channel);
+   if (!classify(Diagonal, DefaultEigenUnityEpsilon).is_identity())
+      return false;
+
+   // A real unit factor is exactly representable (+1 or -1). For a
+   // complex phase allow rounding in its real and imaginary parts.
+   for (auto const& Site : Diagonal)
+   {
+      auto const Factor = PropIdent(Site(0,0).scalar(), DefaultEigenUnityEpsilon);
+      double const Tol = Factor.imag() == 0.0 ? 0.0 : Eps;
+      if (std::abs(std::abs(Factor) - 1.0) > Tol)
+         return false;
+   }
+   return true;
+}
+
 TraceBoundaries
 TraceEnvironments(BasicTriangularMPO const& H)
 {
@@ -212,6 +240,8 @@ TraceEnvironments(BasicTriangularMPO const& H)
          return std::complex<double>{};
       if (std::abs(Gap) < DefaultEigenUnityEpsilon)
       {
+         if (RoundedPhaseProduct(H, i, std::abs(Gap)))
+            return std::complex<double>{};
          std::ostringstream Msg;
          Msg.precision(15);
          Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << i
