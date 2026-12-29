@@ -29,6 +29,56 @@ class IBCDecay(unittest.TestCase):
         for energy in energies:
             self.assertAlmostEqual(float(energy), expected, delta=1e-10)
 
+    def make_wall(self, left, right):
+        self.run_tool(model, "-S", "1", "-o", "lat")
+        self.run_tool(construct, "-l", "lat", "-o", "L", "--", left)
+        self.run_tool(construct, "-l", "lat", "-o", "R", "--", right)
+        self.run_tool(create, "L", "R", "-o", "wall", "--boundary-lambda")
+
+    def test_geometric_field(self):
+        # g sum_n (1-g)^n = 1. Averaging three identical diagonal
+        # entries can change the denominator by one bit and E by one.
+        self.make_wall("0", "1")
+        g = "(2^(-27)+2^(-52))"
+        field = "sum_unit(Sz(0))"
+        string = f"sum_string_inner(Sz(0),(1-{g})*I(0),{g}*I(0))"
+        for i, h in enumerate((field, string, f"{string}-{field}")):
+            with self.subTest(h=h):
+                out = f"field{i}"
+                self.check_energy(self.evolve("wall", "lat:" + h, out), 0.0)
+                result = self.run_tool(overlap, "--quiet", "--real", "--imag", "wall", out + ".t0.1")
+                z = complex(*map(float, result.stdout.split()))
+                self.assertAlmostEqual(z, 1.0, delta=1e-10)
+
+    def test_rounded_cell_product(self):
+        # (1+2d)(1-d)^2 = 1-g. At distance n the n crossing pairs
+        # give -2 n g^2 (1-g)^(n-1), summing to -2 for every g > 0.
+        self.make_wall("1:1:1", "-1:-1:-1")
+        for i, d in enumerate(("2^(-10)", "(2^(-27)-3*2^(-52))", "2^(-27)", "2^(-37)")):
+            g = f"((3-2*{d})*{d}*{d})"
+            for pos in (0, 2):
+                with self.subTest(d=d, pos=pos):
+                    factors = [f"1-{d}"] * 3
+                    factors[pos] = f"1+2*{d}"
+                    p = "*".join(f"(({f})*I({j}))" for j, f in enumerate(factors))
+                    h = f"lat:sum_unit(I(0))+{g}*{g}*sum_string_inner(sites=3,Sz(0),{p},Sz(0))"
+                    out = f"product{i}-{pos}"
+                    if i == 0:
+                        self.check_energy(self.evolve("wall", h, out), -2.0)
+                    else:
+                        result = self.evolve("wall", h, out, status=1)
+                        self.assertIn("unresolved MPO decay", result.stderr)
+                        self.assertFalse(Path(self.temp.name, out + ".t0.1").exists())
+
+    def test_exact_cell_product(self):
+        self.make_wall("0:0", "0:0")
+        for i, (a, b) in enumerate((("2", "0.5"), ("1+i", "(1-i)*0.5"))):
+            with self.subTest(a=a, b=b):
+                p = f"(({a})*I(0))*(({b})*I(1))"
+                h = f"lat:sum_string_inner(sites=2,Sz(0),{p},Sz(0))"
+                result = self.evolve("wall", h, f"exact{i}", "-W", "lat:I(0)")
+                self.check_energy(result, 1.0)
+
     def test_cell_gap(self):
         self.run_tool(model, "-S", "1", "-o", "lat")
         self.run_tool(construct, "-l", "lat", "-o", "right", "0:1")
@@ -117,5 +167,5 @@ class IBCDecay(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    model, construct, create, tdvp = [Path(p).resolve() for p in sys.argv[1:]]
+    model, construct, create, tdvp, overlap = [Path(p).resolve() for p in sys.argv[1:]]
     unittest.main(argv=[sys.argv[0]])

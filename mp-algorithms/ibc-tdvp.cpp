@@ -20,6 +20,7 @@
 #include "ibc-tdvp.h"
 #include "time-dependent-mpo.h"
 #include "triangular_mpo_solver.h"
+#include "common/gmprational.h"
 #include "tensor/regularize.h"
 #include "tensor/tensor_eigen.h"
 #include "lattice/infinite-parser.h"
@@ -30,6 +31,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -154,6 +156,20 @@ ExtendInitialWindow(WavefunctionSectionLeft const& Window,
 using TraceMatrix = LinearAlgebra::SparseMatrix<std::complex<double>>;
 using TraceVector = std::vector<std::complex<double>>;
 
+// A normalized trace must preserve a constant diagonal exactly. Even
+// a one-bit error in q can be amplified twice by a geometric tail.
+std::optional<std::complex<double>>
+CommonDiagonal(SimpleOperator const& Op)
+{
+   if (Op.size1() == 0 || Op.Basis1() != Op.Basis2())
+      return std::nullopt;
+   auto const Value = Op(0,0);
+   for (int j = 1; j < Op.size1(); ++j)
+      if (Op(j,j) != Value)
+         return std::nullopt;
+   return Value;
+}
+
 TraceMatrix
 PhysicalTrace(OperatorComponent const& Site)
 {
@@ -168,7 +184,9 @@ PhysicalTrace(OperatorComponent const& Site)
          // Keep the other diagonal sectors for the decay check as well.
          if (Site.Basis1()[Entry.index1()] != Site.Basis2()[Entry.index2()])
             continue;
-         auto const Value = trace(project(*Entry, Scalar)) / Dim;
+         auto const Op = project(*Entry, Scalar);
+         auto const Common = CommonDiagonal(Op);
+         auto const Value = Common ? *Common : trace(Op) / Dim;
          if (Value != 0.0)
             Result(Entry.index1(), Entry.index2()) = Value;
       }
@@ -195,35 +213,71 @@ IsRoundedUnitPhase(std::complex<double> z)
    return std::abs(std::fma(x, x, r)) <= Tol;
 }
 
-// The solver classifies the whole cell using a normalized trace. In
-// the identity branch even a zero trace gap can hide a decay, since
-// averaging identical diagonal entries can change the last few bits.
-// Check the stored coefficients of a scalar identity product directly.
-double
-IdentityGap(BasicTriangularMPO const& H, int Channel, double TraceGap)
+// Non-unit factors can cancel exactly (2 times 1/2) or only after
+// rounding. In this ambiguous case the stored doubles are exact binary
+// rationals. Test their product without depending on long double width.
+bool
+ExactIdentityProduct(BasicFiniteMPO const& Diagonal)
 {
-   auto const Diagonal = H(Channel, Channel);
-   if (!classify(Diagonal, DefaultEigenUnityEpsilon).is_identity())
-      return TraceGap;
+   gmp::rational Real(1), Imag(0);
+   for (auto const& Site : Diagonal)
+   {
+      std::complex<double> const Factor = Site(0,0).scalar()(0,0);
+      gmp::rational const x(Factor.real()), y(Factor.imag());
+      auto const NextReal = Real*x - Imag*y;
+      Imag = Real*y + Imag*x;
+      Real = NextReal;
+   }
+   return Real == 1 && Imag == 0;
+}
 
-   std::complex<double> Product = 1.0;
+// Once classification has established a single path through the cell,
+// the trace product uses exactly the common entries checked here.
+bool
+IsIdentityProduct(BasicFiniteMPO const& Diagonal, double Gap)
+{
    bool AllPhases = true;
    for (auto const& Site : Diagonal)
    {
-      auto const Op = Site(0,0).scalar();
-      auto const Factor = Op(0,0);
-      for (int j = 1; j < Op.size1(); ++j)
-         if (Op(j,j) != Factor)
-            return TraceGap;
-
-      Product *= Factor;
-      AllPhases = AllPhases && IsRoundedUnitPhase(Factor);
+      auto const Factor = CommonDiagonal(Site(0,0).scalar());
+      if (!Factor)
+         return Gap == 0.0;
+      AllPhases = AllPhases && IsRoundedUnitPhase(*Factor);
    }
+   if (AllPhases)
+      return Gap <= 8.0 * Diagonal.size() * std::numeric_limits<double>::epsilon();
+   return Gap == 0.0 && ExactIdentityProduct(Diagonal);
+}
 
-   double const Gap = std::abs(1.0 - Product);
-   if (AllPhases && Gap <= 8.0 * H.size() * std::numeric_limits<double>::epsilon())
-      return 0.0;
-   return Gap;
+// The trace and Hamiltonian solvers must agree before dividing by
+// 1 - q. The normalized trace used by classify can differ from the
+// stored coefficient by enough to cross the solver's unity cutoff.
+std::complex<double>
+TraceGap(BasicTriangularMPO const& H, int Channel, std::complex<double> q)
+{
+   if (q == 0.0)
+      return 1.0;
+   auto const Diagonal = H(Channel, Channel);
+   auto const Gap = 1.0 - q;
+   if (classify(Diagonal, DefaultEigenUnityEpsilon).is_identity())
+   {
+      if (IsIdentityProduct(Diagonal, std::abs(Gap)))
+         return 0.0;
+   }
+   else if (Gap == 0.0 || std::abs(Gap) >= DefaultEigenUnityEpsilon)
+      return Gap;
+
+   std::ostringstream Msg;
+   Msg.precision(15);
+   Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << Channel
+       << " of the " << H.size() << "-site cell. ";
+   if (Gap == 0.0)
+      Msg << "The product of the stored factors differs from unity but rounds to one.";
+   else
+      Msg << "The nonzero gap |1 - q| = " << std::abs(Gap) << " is unresolved.";
+   Msg << " The Hamiltonian solver's unity tolerance is " << DefaultEigenUnityEpsilon
+       << ". The domain-wall energy reference would be unreliable.";
+   throw std::runtime_error(Msg.str());
 }
 
 TraceBoundaries
@@ -253,23 +307,13 @@ TraceEnvironments(BasicTriangularMPO const& H)
    // channel has a unique one, even when the Hamiltonian solver would
    // round its diagonal to unity. Reject that ambiguity before either
    // solve, even if the trace source on this side happens to vanish.
+   // Check each channel once and use the same gap in both directions.
+   TraceVector Gaps(Last);
+   for (int i = 1; i < Last; ++i)
+      Gaps[i] = TraceGap(H, i, Cell(i,i));
    auto SumTail = [&](int i, std::complex<double> Source)
    {
-      auto const Gap = 1.0 - Cell(i,i);
-      if (std::abs(Gap) < DefaultEigenUnityEpsilon)
-      {
-         double const Residual = IdentityGap(H, i, std::abs(Gap));
-         if (Residual == 0.0)
-            return std::complex<double>{};
-         std::ostringstream Msg;
-         Msg.precision(15);
-         Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << i
-             << " of the " << N << "-site cell. The nonzero gap |1 - q| = " << Residual
-             << " is unresolved at the Hamiltonian solver's unity tolerance of " << DefaultEigenUnityEpsilon
-             << ". The domain-wall energy reference would be unreliable.";
-         throw std::runtime_error(Msg.str());
-      }
-      return Source / Gap;
+      return Gaps[i] == 0.0 ? std::complex<double>{} : Source / Gaps[i];
    };
    for (int i = 0; i < Last; ++i)
    {

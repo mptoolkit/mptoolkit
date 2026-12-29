@@ -145,11 +145,15 @@ For a detectable decay in this interval, `mp-ibc-tdvp` reports an
 unresolved MPO decay and stops before evolution. Dropping the tail
 can produce a finite phase error even for a very small coupling.
 
-The normalized trace can round away a small decay, even when all the
-diagonal entries are identical. For a product of scalar identities in
-this interval, the code checks the common stored diagonal entry at each
-site and recomputes the product. This also applies when the trace gives
-exactly one.
+When all diagonal entries at a site agree, the normalized trace uses
+that value directly. Averaging identical entries can change the last
+bit. This matters even above the cutoff because the derivative of
+`1/(1-q)` is `1/(1-q)^2`. For example,
+`sum_string_inner(Sz(0),(1-g)*I(0),g*I(0))` is the uniform field
+`sum_unit(Sz(0))` for `0 < g < 1`. Rounding the denominator can give
+this field a spurious wall energy. Before dividing, the code also
+checks whether the Hamiltonian solver classifies the channel as an
+identity.
 
 A string of phases can return to unity up to rounding. For example,
 `exp(i*pi)` and `-1` both give an identity over two sites. A nonzero
@@ -158,6 +162,12 @@ machine epsilon over `p` sites and each factor's squared modulus is
 consistent with rounding a unit phase. This requires exactly ±1 or ±i
 on the coordinate axes. For other angles, a decay comparable to the
 rounding of the two components can be indistinguishable from a phase.
+
+Non-unit scalar factors may also multiply to one. When their computed
+product is one, the code verifies that equality using exact rational
+arithmetic on the stored coefficients. This accepts `2 × 0.5` and
+detects the decay in `(1+d)(1-d) = 1-d^2` even when floating-point
+multiplication rounds the result to one.
 
 The diagnostic gives the channel, cell length and gap. For a per-site
 factor `r`, the factor over `p` sites is `q = r^p`. Repeating the unit

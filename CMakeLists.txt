@@ -715,6 +715,7 @@ add_test(NAME algorithms.ibc-tdvp-decay
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ibc_tdvp_decay.py"
           "$<TARGET_FILE:spinchain-u1>" "$<TARGET_FILE:mp-construct>"
           "$<TARGET_FILE:mp-ibc-create>" "$<TARGET_FILE:mp-ibc-tdvp>"
+          "$<TARGET_FILE:mp-ibc-overlap>"
 )
 set_tests_properties(algorithms.expansion-oversampling algorithms.expansion-growth
                      algorithms.dmrg-expansion-defaults algorithms.tdvp-expansion
