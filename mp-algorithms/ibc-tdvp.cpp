@@ -241,7 +241,7 @@ IsIdentityProduct(BasicFiniteMPO const& Diagonal, double Gap)
    {
       auto const Factor = CommonDiagonal(Site(0,0).scalar());
       if (!Factor)
-         return Gap == 0.0;
+         return false;
       AllPhases = AllPhases && IsRoundedUnitPhase(*Factor);
    }
    if (AllPhases)
@@ -272,7 +272,7 @@ TraceGap(BasicTriangularMPO const& H, int Channel, std::complex<double> q)
    Msg << "IBC TDVP encountered an unresolved MPO decay in channel " << Channel
        << " of the " << H.size() << "-site cell. ";
    if (Gap == 0.0)
-      Msg << "The product of the stored factors differs from unity but rounds to one.";
+      Msg << "The cell trace rounds to one, but the stored factors do not establish an identity.";
    else
       Msg << "The nonzero gap |1 - q| = " << std::abs(Gap) << " is unresolved.";
    Msg << " The Hamiltonian solver's unity tolerance is " << DefaultEigenUnityEpsilon

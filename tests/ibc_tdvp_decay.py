@@ -70,6 +70,19 @@ class IBCDecay(unittest.TestCase):
                         self.assertIn("unresolved MPO decay", result.stderr)
                         self.assertFalse(Path(self.temp.name, out + ".t0.1").exists())
 
+    def test_nonuniform_diagonal(self):
+        # Changing only the unoccupied spin-zero entry leaves the wall
+        # energy at -2, but can round the cell trace to exactly one.
+        self.make_wall("1:1:1", "-1:-1:-1")
+        d = "(2^(-27)-3*2^(-52))"
+        g = f"((3-2*{d})*{d}*{d})"
+        a = f"((1+2*{d})*I(0)-2^(-52)*(I(0)-Sz(0)*Sz(0)))"
+        p = f"{a}*((1-{d})*I(1))*((1-{d})*I(2))"
+        h = f"lat:sum_unit(I(0))+{g}*{g}*sum_string_inner(sites=3,Sz(0),{p},Sz(0))"
+        result = self.evolve("wall", h, "out", status=1)
+        self.assertIn("unresolved MPO decay", result.stderr)
+        self.assertFalse(Path(self.temp.name, "out.t0.1").exists())
+
     def test_exact_cell_product(self):
         self.make_wall("0:0", "0:0")
         for i, (a, b) in enumerate((("2", "0.5"), ("1+i", "(1-i)*0.5"))):

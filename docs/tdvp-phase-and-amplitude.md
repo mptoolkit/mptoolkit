@@ -167,12 +167,30 @@ Non-unit scalar factors may also multiply to one. When their computed
 product is one, the code verifies that equality using exact rational
 arithmetic on the stored coefficients. This accepts `2 × 0.5` and
 detects the decay in `(1+d)(1-d) = 1-d^2` even when floating-point
-multiplication rounds the result to one.
+multiplication rounds the result to one. If the solver classifies the
+channel as an identity but the diagonal entries at a site disagree,
+`mp-ibc-tdvp` stops. A trace rounded to one cannot establish that the
+channel is an identity.
 
 The diagnostic gives the channel, cell length and gap. For a per-site
 factor `r`, the factor over `p` sites is `q = r^p`. Repeating the unit
 cell can therefore bring the gap above the threshold. The `--gmrestol`
 option controls the linear solve and leaves this threshold unchanged.
+
+### Numerical limits for extremely long tails
+
+Passing the unity check and meeting the GMRES tolerance do not guarantee
+an accurate wall energy. For a multi-site string with `q` close to one,
+the trace and Hamiltonian contractions can round differently. Subtracting
+the large bulk contributions can then leave a spurious energy and phase.
+For example, permuting the three scalar factors `(1-d, 1-d, 1+d)` with
+`d = 2^-27` can change the computed wall energy even though the product
+is unchanged. This tail decays over about 400 million sites.
+
+Where possible, express a uniform field directly as an on-site term.
+For very long tails, check the excess energy and complex overlap against
+an equivalent representation of the interaction. The decay length alone
+does not give a reliable error bound.
 
 ### Undamped strings
 
